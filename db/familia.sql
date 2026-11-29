@@ -56,3 +56,25 @@ CREATE TABLE IF NOT EXISTS fam_sonho_passos (
   ordem      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS fam_sonho_passos_sonho ON fam_sonho_passos (sonho_id);
+
+-- Contas e acessos de cada pessoa (sites, apps, portais): o MAPA, nunca a
+-- palavra-passe. Que conta existe, em nome de quem, com que utilizador, onde
+-- vive a palavra-passe e como se recupera. A base nao tem cifra em repouso e
+-- o repositorio e publico, por isso nao ha coluna para a palavra-passe e o
+-- servidor recusa notas que pareçam trazer uma.
+CREATE TABLE IF NOT EXISTS fam_acessos (
+  id          SERIAL PRIMARY KEY,
+  person_id   INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  servico     TEXT NOT NULL,                       -- Portal das Finanças, Netflix...
+  url         TEXT,
+  utilizador  TEXT,                                -- email, NIF, nome de utilizador
+  categoria   TEXT NOT NULL DEFAULT 'outro',
+  guardada_em TEXT,                                -- onde vive a palavra-passe
+  dois_fatores TEXT,                               -- nenhum|sms|app|email|chave|cmd
+  recuperacao TEXT,                                -- email/telemóvel de recuperação
+  nota        TEXT,
+  favorito    BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fam_acessos_pessoa ON fam_acessos (person_id);

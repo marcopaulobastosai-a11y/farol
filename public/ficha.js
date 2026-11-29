@@ -15,7 +15,7 @@
 /* As contas de Acessos ficam a parte do resto: a janela de edicao pode ser
    aberta a partir da ficha ou da pagina de Pessoas, e o menu da conta tem
    de ter as mesmas opcoes nos dois sitios. */
-var FI = { id: null, dados: null, contas: null, montado: false, cofre: null, cofreDe: null, favEl: null, cofreEl: null, verFav: false, verIban: false };
+var FI = { id: null, dados: null, contas: null, montado: false, cofre: null, cofreDe: null, favEl: null, cofreEl: null, verFav: false, verIban: false, acessos: null, acessosDe: null, acessosEl: null, acProcura: '' };
 
 var FI_CSS = [
   '.fi-ecra .fi-topo{display:flex;gap:1rem;align-items:flex-start}',
@@ -108,6 +108,10 @@ var FI_CSS = [
   '.fi-ecra .fi-cx-acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:.7rem}',
   '.fi-ecra .fi-cx-acts .btn.small,.fi-cxd .btn.small{margin-left:0}',
   '.fi-ecra .fi-cx-av{font-size:.75rem;color:var(--muted);margin:.6rem 0 0}',
+  '.fi-ecra .fi-ac-proc{width:100%;margin:0 0 .4rem;padding:6px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:.8125rem;background:var(--surface);color:var(--ink)}',
+  '.fi-ecra .fi-ac-2f{font-family:var(--mono);font-size:.625rem;letter-spacing:.04em;padding:1px 6px;border-radius:6px;background:var(--line-soft);color:var(--ink-2);white-space:nowrap}',
+  '.fi-ecra .fi-ac-2f.sem{background:#fbe9e7;color:#a3402e}',
+  '.fi-ecra .fi-ac-ir{font-size:.75rem;color:var(--ink-2);text-decoration:none;padding:2px 6px;border:1px solid var(--line);border-radius:6px}',
   '.fi-cxd label{display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--muted)}',
   '.fi-cxd label.fi-ck{flex-direction:row;align-items:center;gap:8px;font-size:.8125rem;color:var(--ink)}',
   '.fi-cxd input:not([type=checkbox]),.fi-cxd select{font:inherit;font-size:.875rem;color:var(--ink);background:var(--surface-2);',
@@ -371,6 +375,7 @@ function fiDesenhar() {
   }
   corpo.appendChild(cab);
   if (FI.cofreDe !== p.id) { FI.cofre = null; FI.cofreDe = p.id; FI.verFav = false; FI.verIban = false; }
+  if (FI.acessosDe !== p.id) { FI.acessos = null; FI.acessosDe = p.id; FI.acProcura = ''; }
 
   var grelha = el('div', 'grid split');
   corpo.appendChild(grelha);
@@ -385,6 +390,7 @@ function fiDesenhar() {
   fiDados(esq, p, d.dependentes || [], d.google || null);
   fiFavoritos();
   if (FI_HUMANO[p.kind]) fiCofreLer(p);
+  if (FI_HUMANO[p.kind]) fiAcessosLer(p);
   fiCompromissos(dir, compromissos, d.compromissosPassados || 0);
   fiTarefas(dir, d.tarefas);
   fiDocumentos(dir, d.documentos);
@@ -573,8 +579,12 @@ function fiDados(pai, p, dependentes, google) {
     /* As contas e os cartoes da pessoa: enche-se quando o cofre responder. */
     FI.cofreEl = fiCartao(pai, 'Contas e cartões');
     fiCofrePintar();
+    /* As contas online (sites, apps, portais): o mapa, sem palavras-passe. */
+    FI.acessosEl = fiCartao(pai, 'Contas e acessos');
+    fiAcessosPintar();
   } else {
     FI.cofreEl = null;
+    FI.acessosEl = null;
   }
 
   var det = p.detalhes || {};
@@ -1251,6 +1261,197 @@ function fiCofreJanela(pid, x, depois) {
   document.body.appendChild(dlg);
   dlg.showModal();
   nome.focus();
+}
+
+/* ---------------- contas e acessos ---------------- */
+/* O mapa das contas online de cada pessoa: que conta existe, com que
+   utilizador, onde vive a palavra-passe, que segundo fator tem e como se
+   recupera. A palavra-passe nunca entra: a base nao tem cifra em repouso e o
+   repositorio e publico (decisao de set 2026, confirmada a 29 nov). */
+var FI_AC_CAT = [['email', 'Email'], ['banco', 'Bancos e finanças'], ['governo', 'Estado'], ['saude', 'Saúde'],
+                 ['escola', 'Escola e formação'], ['trabalho', 'Trabalho e empresas'], ['compras', 'Compras'],
+                 ['casa', 'Casa e serviços'], ['lazer', 'Lazer e streaming'], ['redes', 'Redes sociais'], ['outro', 'Outros']];
+var FI_AC_2F = [['', '—'], ['nenhum', 'Sem 2.º fator'], ['sms', 'SMS'], ['app', 'App autenticadora'], ['email', 'Código por email'],
+                ['chave', 'Chave de segurança'], ['cmd', 'Chave Móvel Digital']];
+var FI_AC_ONDE = ['Porta-chaves iCloud', 'Gestor do Google', 'Microsoft Authenticator', 'Bitwarden', '1Password', 'De memória', 'Em papel'];
+
+function fiAcessosLer(p) {
+  if (FI.acessos !== null) { fiAcessosPintar(); return; }
+  apiGestao('/api/contas-online?pessoa=' + p.id).then(function (r) {
+    if (FI.acessosDe !== p.id) return;
+    FI.acessos = r.itens || [];
+    fiAcessosPintar();
+  }, function (e) {
+    if (FI.acessosDe !== p.id) return;
+    FI.acessos = /adultos/.test((e && e.message) || '') ? 'fechado' : 'erro';
+    fiAcessosPintar();
+  });
+}
+
+function fiAcessosPintar() {
+  var c = FI.acessosEl;
+  if (!c || !FI.dados) return;
+  var p = FI.dados.pessoa;
+  clear(c);
+  if (FI.acessos === null) { fiVazio(c, 'A ler…'); return; }
+  if (FI.acessos === 'fechado') { fiVazio(c, 'Só os adultos da casa veem as contas e acessos.'); return; }
+  if (FI.acessos === 'erro') { fiVazio(c, 'Não foi possível ler as contas e acessos.'); return; }
+  var lista = FI.acessos;
+  var cab = c.cabecalho;
+  var conta = cab.querySelector('.mono');
+  if (conta) conta.remove();
+  if (lista.length) {
+    var n = el('span', 'mono', String(lista.length));
+    cab.insertBefore(n, cab.querySelector('.fi-chev'));
+  }
+  if (lista.length > 6) {
+    var proc = document.createElement('input');
+    proc.type = 'search'; proc.className = 'fi-ac-proc'; proc.placeholder = 'Procurar conta…';
+    proc.value = FI.acProcura;
+    proc.oninput = function () { FI.acProcura = proc.value; desenharLista(); };
+    c.appendChild(proc);
+  }
+  var caixa = el('div');
+  c.appendChild(caixa);
+  function desenharLista() {
+    clear(caixa);
+    var q = FI.acProcura.trim().toLowerCase();
+    var vis = lista.filter(function (x) {
+      return !q || [x.servico, x.utilizador, x.url, x.nota].join(' ').toLowerCase().indexOf(q) >= 0;
+    });
+    if (!lista.length) { fiVazio(caixa, 'Ainda sem contas registadas.'); return; }
+    if (!vis.length) { fiVazio(caixa, 'Nenhuma conta com esse nome.'); return; }
+    [['__fav', 'Favoritas']].concat(FI_AC_CAT).forEach(function (cat) {
+      var xs = vis.filter(function (x) {
+        return cat[0] === '__fav' ? x.favorito : (!x.favorito && (x.categoria || 'outro') === cat[0]);
+      });
+      if (!xs.length) return;
+      var t = el('div', 'fi-col-t', cat[1]);
+      if (caixa.childNodes.length) t.style.marginTop = '.8rem';
+      caixa.appendChild(t);
+      xs.forEach(function (x) {
+        var r = el('div', 'fi-cx-l');
+        var g = el('div', 'grow');
+        g.appendChild(el('span', 't', x.servico));
+        var sub = [x.utilizador, x.guardada_em ? 'palavra-passe: ' + x.guardada_em : null].filter(Boolean).join(' · ');
+        if (sub) g.appendChild(el('span', 's', sub));
+        g.title = 'Editar';
+        g.onclick = function () { fiAcessoJanela(p.id, x); };
+        r.appendChild(g);
+        if (x.dois_fatores) {
+          var curto = { sms: 'SMS', app: 'app', email: 'email', chave: 'chave', cmd: 'CMD' }[x.dois_fatores];
+          r.appendChild(el('span', 'fi-ac-2f' + (x.dois_fatores === 'nenhum' ? ' sem' : ''), x.dois_fatores === 'nenhum' ? 'sem 2FA' : '2FA · ' + curto));
+        }
+        if (x.url) {
+          var a = el('a', 'fi-ac-ir', 'abrir');
+          a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+          r.appendChild(a);
+        }
+        if (x.utilizador) r.appendChild(fiBotaoCopiar(x.utilizador));
+        r.appendChild(fiEstrela(x.favorito, function () { fiFavAcesso(x); }));
+        caixa.appendChild(r);
+      });
+    });
+  }
+  desenharLista();
+  var acts = el('div', 'fi-cx-acts');
+  var nova = el('button', 'btn small', '+ Conta online'); nova.type = 'button';
+  nova.onclick = function () { fiAcessoJanela(p.id, {}); };
+  acts.appendChild(nova);
+  c.appendChild(acts);
+  c.appendChild(el('p', 'fi-cx-av', 'Aqui fica o mapa das contas — utilizador, onde está a palavra-passe e como se recupera. A palavra-passe em si não entra no Farol.'));
+}
+
+function fiFavAcesso(x) {
+  apiGestao('/api/contas-online/' + x.id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify({ favorito: !x.favorito }) })
+    .then(function () { x.favorito = !x.favorito; }, function (e) { toast(e.message || 'Não foi possível gravar.'); })
+    .then(fiAcessosPintar);
+}
+
+function fiAcessoJanela(pid, x) {
+  fiEstilo();
+  var velho = document.getElementById('fiAcDlg');
+  if (velho) velho.remove();
+  var dlg = el('dialog', 'folha');
+  dlg.id = 'fiAcDlg';
+  dlg.style.cssText = 'border:none;border-radius:14px;padding:0;width:min(480px,calc(100% - 2rem));background:transparent';
+  var c = el('div', 'fi-cxd');
+  c.style.cssText = 'background:var(--surface);border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:12px;max-height:88vh;overflow:auto';
+  c.appendChild(el('h3', null, x.id ? 'Conta online' : 'Nova conta online'));
+  var campo = function (rotulo, input) { var l = el('label'); l.appendChild(document.createTextNode(rotulo)); l.appendChild(input); return l; };
+  var entrada = function (valor, dica) {
+    var i = document.createElement('input'); i.type = 'text'; i.value = valor || ''; if (dica) i.placeholder = dica;
+    i.autocomplete = 'off'; i.spellcheck = false; return i;
+  };
+  var escolha = function (ops, valor) {
+    var s = document.createElement('select');
+    ops.forEach(function (o) { s.appendChild(new Option(o[1], o[0])); });
+    s.value = valor || ops[0][0];
+    return s;
+  };
+  var servico = entrada(x.servico, 'ex.: Portal das Finanças');
+  var url = entrada(x.url, 'ex.: portaldasfinancas.gov.pt');
+  var utilizador = entrada(x.utilizador, 'email, NIF ou nome de utilizador');
+  var cat = escolha(FI_AC_CAT, x.categoria || 'outro');
+  var onde = entrada(x.guardada_em, 'ex.: Porta-chaves iCloud');
+  var dl = document.createElement('datalist'); dl.id = 'fiAcOnde';
+  FI_AC_ONDE.forEach(function (o) { dl.appendChild(new Option(o)); });
+  onde.setAttribute('list', 'fiAcOnde');
+  var f2 = escolha(FI_AC_2F, x.dois_fatores || '');
+  var rec = entrada(x.recuperacao, 'email ou telemóvel de recuperação');
+  var nota = entrada(x.nota, 'ex.: conta partilhada com a Ana Lúcia');
+  c.appendChild(campo('Serviço', servico));
+  var par = el('div', 'fi-par2');
+  par.appendChild(campo('Categoria', cat));
+  par.appendChild(campo('Endereço', url));
+  c.appendChild(par);
+  c.appendChild(campo('Utilizador', utilizador));
+  var par2 = el('div', 'fi-par2');
+  par2.appendChild(campo('Onde está a palavra-passe', onde));
+  par2.appendChild(campo('Segundo fator', f2));
+  c.appendChild(par2);
+  c.appendChild(dl);
+  c.appendChild(campo('Recuperação', rec));
+  c.appendChild(campo('Nota', nota));
+  var fl = el('label', 'fi-ck');
+  var fav = document.createElement('input'); fav.type = 'checkbox'; fav.checked = Boolean(x.favorito);
+  fl.appendChild(fav); fl.appendChild(document.createTextNode('Marcar como favorita (sobe ao topo)'));
+  c.appendChild(fl);
+  c.appendChild(el('p', 'fi-cx-av', 'Não escrevas aqui a palavra-passe nem códigos: o Farol recusa-os.'));
+
+  var fechar = function () { dlg.close(); dlg.remove(); };
+  var acabou = function () { fechar(); FI.acessos = null; if (FI.dados) fiAcessosLer(FI.dados.pessoa); };
+  var fim = el('div'); fim.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px';
+  if (x.id) {
+    var apagar = el('button', 'btn small', 'Apagar'); apagar.type = 'button';
+    apagar.style.marginRight = 'auto';
+    var certo = false;
+    apagar.onclick = function () {
+      if (!certo) { certo = true; apagar.textContent = 'Carrega outra vez para apagar'; return; }
+      apagar.disabled = true;
+      apiGestao('/api/contas-online/' + x.id, { method: 'DELETE' }).then(acabou, function (e) { apagar.disabled = false; toast(e.message || 'Não foi possível apagar.'); });
+    };
+    fim.appendChild(apagar);
+  }
+  var cancelar = el('button', 'btn small', 'Cancelar'); cancelar.type = 'button'; cancelar.onclick = fechar;
+  var gravar = el('button', 'btn small primary', 'Guardar'); gravar.type = 'button';
+  gravar.onclick = function () {
+    if (!servico.value.trim()) { toast('Falta o serviço.'); servico.focus(); return; }
+    var corpo = { person_id: pid, servico: servico.value, url: url.value, utilizador: utilizador.value, categoria: cat.value,
+                  guardada_em: onde.value, dois_fatores: f2.value, recuperacao: rec.value, nota: nota.value, favorito: fav.checked };
+    gravar.disabled = true;
+    apiGestao(x.id ? '/api/contas-online/' + x.id : '/api/contas-online',
+              { method: x.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+      .then(acabou, function (e) { gravar.disabled = false; toast(e.message || 'Não foi possível gravar.'); });
+  };
+  fim.appendChild(cancelar); fim.appendChild(gravar);
+  c.appendChild(fim);
+  dlg.appendChild(c);
+  dlg.addEventListener('cancel', function () { setTimeout(function () { dlg.remove(); }, 0); });
+  document.body.appendChild(dlg);
+  dlg.showModal();
+  servico.focus();
 }
 
 /* ---------------- editar ---------------- */

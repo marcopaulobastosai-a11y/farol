@@ -160,6 +160,78 @@ function instalar(app, { sessao, ehAdmin, authAtiva }) {
     catch (e) { falha(res, e, 'apagar do cofre'); }
   });
 
+  /* ---------------- contas e acessos (o mapa, sem palavras-passe) ---------------- */
+  const CATEGORIAS = ['email', 'banco', 'governo', 'saude', 'escola', 'trabalho', 'compras', 'casa', 'lazer', 'redes', 'outro'];
+  const DOIS_F = ['nenhum', 'sms', 'app', 'email', 'chave', 'cmd'];
+  /* Nada de palavras-passe: nem campo, nem «password: ...» escondida na nota. */
+  const PARECE_SEGREDO = /(pass(word|wd)?|senha|palavra[\s-]?passe|pin|c[oó]digo)\s*[:=]/i;
+  function corpoAcesso(b, parcial) {
+    const proibidos = Object.keys(b).filter((k) => /pass|senha|palavra|secret|pin$/i.test(k));
+    if (proibidos.length) throw erro(400, 'O Farol não guarda palavras-passe — só onde estão guardadas.');
+    const o = {};
+    if (!parcial || b.servico !== undefined) { o.servico = limpar(b.servico); if (!o.servico) throw erro(400, 'Falta o serviço.'); }
+    if (b.url !== undefined) {
+      let u = limpar(b.url);
+      if (u && !/^https?:\/\//i.test(u)) u = 'https://' + u;
+      if (u && !/^https?:\/\/[^\s/]+\.[^\s]+$/i.test(u)) throw erro(400, 'Esse endereço não parece um site.');
+      o.url = u;
+    }
+    ['utilizador', 'guardada_em', 'recuperacao', 'nota'].forEach((c) => { if (b[c] !== undefined) o[c] = limpar(b[c]); });
+    if (o.nota && PARECE_SEGREDO.test(o.nota)) throw erro(400, 'A nota parece trazer uma palavra-passe ou um código. Isso fica no gestor de palavras-passe, não no Farol.');
+    if (b.categoria !== undefined || !parcial) o.categoria = CATEGORIAS.includes(b.categoria) ? b.categoria : 'outro';
+    if (b.dois_fatores !== undefined) o.dois_fatores = DOIS_F.includes(b.dois_fatores) ? b.dois_fatores : null;
+    if (b.favorito !== undefined) o.favorito = Boolean(b.favorito);
+    return o;
+  }
+  const ACESSOS_SQL = `SELECT id, person_id, servico, url, utilizador, categoria, guardada_em, dois_fatores, recuperacao, nota, favorito,
+                              to_char(updated_at, 'YYYY-MM-DD') AS atualizado
+                         FROM fam_acessos`;
+
+  app.get('/api/contas-online', async (req, res) => {
+    try {
+      await exigeCofre(req);
+      const pid = Number(req.query.pessoa);
+      const linhas = pid
+        ? await all(ACESSOS_SQL + ' WHERE person_id = $1 ORDER BY favorito DESC, categoria, lower(servico)', [pid])
+        : await all(ACESSOS_SQL + ' ORDER BY person_id, categoria, lower(servico)');
+      res.json({ itens: linhas });
+    } catch (e) { falha(res, e, 'ler as contas e acessos'); }
+  });
+
+  app.post('/api/contas-online', async (req, res) => {
+    try {
+      await exigeCofre(req);
+      const b = req.body || {};
+      const pid = Number(b.person_id);
+      if (!pid) throw erro(400, 'Falta a pessoa.');
+      const o = corpoAcesso(b, false);
+      const r = await all(`INSERT INTO fam_acessos (person_id, servico, url, utilizador, categoria, guardada_em, dois_fatores, recuperacao, nota, favorito)
+                           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [pid, o.servico, o.url || null, o.utilizador || null, o.categoria, o.guardada_em || null, o.dois_fatores || null,
+         o.recuperacao || null, o.nota || null, Boolean(o.favorito)]);
+      res.json({ id: r[0].id });
+    } catch (e) { falha(res, e, 'guardar a conta'); }
+  });
+
+  app.patch('/api/contas-online/:id(\\d+)', async (req, res) => {
+    try {
+      await exigeCofre(req);
+      const o = corpoAcesso(req.body || {}, true);
+      const k = Object.keys(o);
+      if (k.length) {
+        const vals = k.map((x) => o[x]);
+        vals.push(Number(req.params.id));
+        await query('UPDATE fam_acessos SET ' + k.map((x, i) => x + ' = $' + (i + 1)).join(', ') + ', updated_at = now() WHERE id = $' + vals.length, vals);
+      }
+      res.json({ ok: true });
+    } catch (e) { falha(res, e, 'gravar a conta'); }
+  });
+
+  app.delete('/api/contas-online/:id(\\d+)', async (req, res) => {
+    try { await exigeCofre(req); await query('DELETE FROM fam_acessos WHERE id = $1', [Number(req.params.id)]); res.json({ ok: true }); }
+    catch (e) { falha(res, e, 'apagar a conta'); }
+  });
+
   /* ---------------- sonhos ---------------- */
   app.get('/api/sonhos', async (req, res) => {
     try {
