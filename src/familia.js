@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { query } = require('./db');
+const bw = require('./bitwarden');
 
 const all = async (sql, params) => (await query(sql, params)).rows;
 const limpar = (v) => { if (v === undefined || v === null) return null; const s = String(v).trim(); return s ? s : null; };
@@ -183,9 +184,32 @@ function instalar(app, { sessao, ehAdmin, authAtiva }) {
     if (b.favorito !== undefined) o.favorito = Boolean(b.favorito);
     return o;
   }
-  const ACESSOS_SQL = `SELECT id, person_id, servico, url, utilizador, categoria, guardada_em, dois_fatores, recuperacao, nota, favorito,
+  const ACESSOS_SQL = `SELECT id, person_id, servico, url, utilizador, categoria, guardada_em, dois_fatores, recuperacao, nota, favorito, bw_item_id,
                               to_char(updated_at, 'YYYY-MM-DD') AS atualizado
                          FROM fam_acessos`;
+
+  /* A palavra-passe sai do corpo antes de tudo o resto: so serve para ser
+     entregue ao Bitwarden e nunca e validada, gravada ou registada aqui. */
+  function tirarSegredo(b) {
+    const corpo = Object.assign({}, b || {});
+    const segredo = typeof corpo.palavra_passe === 'string' ? corpo.palavra_passe : '';
+    delete corpo.palavra_passe;
+    return { corpo, segredo };
+  }
+  async function nomePessoa(pid) {
+    const r = await all('SELECT name FROM people WHERE id = $1', [pid]);
+    return r.length ? r[0].name : null;
+  }
+
+  app.get('/api/contas-online/cofre', async (req, res) => {
+    try { await exigeCofre(req); res.json(await bw.estado()); }
+    catch (e) { falha(res, e, 'ver o cofre do Bitwarden'); }
+  });
+
+  app.post('/api/contas-online/gerar', async (req, res) => {
+    try { await exigeCofre(req); res.set('Cache-Control', 'no-store'); res.json({ palavra_passe: await bw.gerar() }); }
+    catch (e) { falha(res, e, 'gerar a palavra-passe'); }
+  });
 
   app.get('/api/contas-online', async (req, res) => {
     try {
@@ -201,35 +225,79 @@ function instalar(app, { sessao, ehAdmin, authAtiva }) {
   app.post('/api/contas-online', async (req, res) => {
     try {
       await exigeCofre(req);
-      const b = req.body || {};
+      const { corpo: b, segredo } = tirarSegredo(req.body);
       const pid = Number(b.person_id);
       if (!pid) throw erro(400, 'Falta a pessoa.');
       const o = corpoAcesso(b, false);
-      const r = await all(`INSERT INTO fam_acessos (person_id, servico, url, utilizador, categoria, guardada_em, dois_fatores, recuperacao, nota, favorito)
-                           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [pid, o.servico, o.url || null, o.utilizador || null, o.categoria, o.guardada_em || null, o.dois_fatores || null,
-         o.recuperacao || null, o.nota || null, Boolean(o.favorito)]);
-      res.json({ id: r[0].id });
+      /* Com o cofre ligado, a conta nasce primeiro no Bitwarden: se ele
+         recusar, nada fica a meio no Farol. */
+      let itemId = null;
+      if (bw.ativo() && b.no_bitwarden !== false) {
+        itemId = await bw.criar({ servico: o.servico, utilizador: o.utilizador, url: o.url, nota: o.nota,
+                                  pessoa: await nomePessoa(pid), palavra_passe: segredo });
+        o.guardada_em = 'Bitwarden';
+      } else if (segredo) {
+        throw erro(400, 'O cofre do Bitwarden não está ligado: a palavra-passe não pode ser guardada no Farol.');
+      }
+      let r;
+      try {
+        r = await all(`INSERT INTO fam_acessos (person_id, servico, url, utilizador, categoria, guardada_em, dois_fatores, recuperacao, nota, favorito, bw_item_id)
+                       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+          [pid, o.servico, o.url || null, o.utilizador || null, o.categoria, o.guardada_em || null, o.dois_fatores || null,
+           o.recuperacao || null, o.nota || null, Boolean(o.favorito), itemId]);
+      } catch (e) {
+        if (itemId) { try { await bw.apagar(itemId); } catch (e2) { console.error('[farol] bitwarden: entrada órfã ' + itemId); } }
+        throw e;
+      }
+      res.json({ id: r[0].id, bw_item_id: itemId });
     } catch (e) { falha(res, e, 'guardar a conta'); }
   });
 
   app.patch('/api/contas-online/:id(\\d+)', async (req, res) => {
     try {
       await exigeCofre(req);
-      const o = corpoAcesso(req.body || {}, true);
+      const id = Number(req.params.id);
+      const { corpo: b, segredo } = tirarSegredo(req.body);
+      const o = corpoAcesso(b, true);
+      const atual = (await all('SELECT person_id, servico, utilizador, url, nota, bw_item_id FROM fam_acessos WHERE id = $1', [id]))[0];
+      if (!atual) throw erro(404, 'Conta não encontrada.');
+      let itemId = atual.bw_item_id;
+      /* O Bitwarden vai a frente: se recusar, o Farol fica como estava. */
+      if (bw.ativo()) {
+        if (itemId) {
+          const mexe = ['servico', 'utilizador', 'url'].some((c) => o[c] !== undefined && o[c] !== atual[c]);
+          if (mexe || segredo) await bw.alterar(itemId, { servico: o.servico, utilizador: o.utilizador, url: o.url, palavra_passe: segredo });
+        } else if (segredo || b.para_bitwarden) {
+          /* Uma conta antiga, so do mapa, passa a ter entrada no Bitwarden. */
+          itemId = await bw.criar({ servico: o.servico || atual.servico, utilizador: o.utilizador !== undefined ? o.utilizador : atual.utilizador,
+                                    url: o.url !== undefined ? o.url : atual.url, nota: o.nota !== undefined ? o.nota : atual.nota,
+                                    pessoa: await nomePessoa(atual.person_id), palavra_passe: segredo });
+          o.bw_item_id = itemId;
+          o.guardada_em = 'Bitwarden';
+        }
+      } else if (segredo) {
+        throw erro(400, 'O cofre do Bitwarden não está ligado: a palavra-passe não pode ser guardada no Farol.');
+      }
       const k = Object.keys(o);
       if (k.length) {
         const vals = k.map((x) => o[x]);
-        vals.push(Number(req.params.id));
+        vals.push(id);
         await query('UPDATE fam_acessos SET ' + k.map((x, i) => x + ' = $' + (i + 1)).join(', ') + ', updated_at = now() WHERE id = $' + vals.length, vals);
       }
-      res.json({ ok: true });
+      res.json({ ok: true, bw_item_id: itemId });
     } catch (e) { falha(res, e, 'gravar a conta'); }
   });
 
   app.delete('/api/contas-online/:id(\\d+)', async (req, res) => {
-    try { await exigeCofre(req); await query('DELETE FROM fam_acessos WHERE id = $1', [Number(req.params.id)]); res.json({ ok: true }); }
-    catch (e) { falha(res, e, 'apagar a conta'); }
+    try {
+      await exigeCofre(req);
+      const id = Number(req.params.id);
+      const r = await all('SELECT bw_item_id FROM fam_acessos WHERE id = $1', [id]);
+      /* A entrada vai para o lixo do Bitwarden (recupera-se la durante 30 dias). */
+      if (r.length && r[0].bw_item_id && bw.ativo()) await bw.apagar(r[0].bw_item_id);
+      await query('DELETE FROM fam_acessos WHERE id = $1', [id]);
+      res.json({ ok: true });
+    } catch (e) { falha(res, e, 'apagar a conta'); }
   });
 
   /* ---------------- sonhos ---------------- */

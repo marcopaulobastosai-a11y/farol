@@ -15,7 +15,7 @@
 /* As contas de Acessos ficam a parte do resto: a janela de edicao pode ser
    aberta a partir da ficha ou da pagina de Pessoas, e o menu da conta tem
    de ter as mesmas opcoes nos dois sitios. */
-var FI = { id: null, dados: null, contas: null, montado: false, cofre: null, cofreDe: null, favEl: null, cofreEl: null, verFav: false, verIban: false, acessos: null, acessosDe: null, acessosEl: null, acProcura: '' };
+var FI = { id: null, dados: null, contas: null, montado: false, cofre: null, cofreDe: null, favEl: null, cofreEl: null, verFav: false, verIban: false, acessos: null, acessosDe: null, acessosEl: null, acProcura: '', bw: null };
 
 var FI_CSS = [
   '.fi-ecra .fi-topo{display:flex;gap:1rem;align-items:flex-start}',
@@ -1276,6 +1276,11 @@ var FI_AC_2F = [['', '—'], ['nenhum', 'Sem 2.º fator'], ['sms', 'SMS'], ['app
 var FI_AC_ONDE = ['Porta-chaves iCloud', 'Gestor do Google', 'Microsoft Authenticator', 'Bitwarden', '1Password', 'De memória', 'Em papel'];
 
 function fiAcessosLer(p) {
+  if (FI.bw === null) {
+    FI.bw = { ligado: false, aLer: true };
+    apiGestao('/api/contas-online/cofre').then(function (r) { FI.bw = r || { ligado: false }; fiAcessosPintar(); },
+                                              function () { FI.bw = { ligado: false }; });
+  }
   if (FI.acessos !== null) { fiAcessosPintar(); return; }
   apiGestao('/api/contas-online?pessoa=' + p.id).then(function (r) {
     if (FI.acessosDe !== p.id) return;
@@ -1311,6 +1316,9 @@ function fiAcessosPintar() {
     proc.oninput = function () { FI.acProcura = proc.value; desenharLista(); };
     c.appendChild(proc);
   }
+  if (FI.bw && FI.bw.ligado && !FI.bw.desbloqueado) {
+    c.appendChild(el('p', 'fi-cx-av', 'O cofre do Bitwarden não está a responder' + (FI.bw.problema ? ' (' + FI.bw.problema + ')' : '') + '. Até voltar, não se criam contas novas.'));
+  }
   var caixa = el('div');
   c.appendChild(caixa);
   function desenharLista() {
@@ -1333,7 +1341,7 @@ function fiAcessosPintar() {
         var r = el('div', 'fi-cx-l');
         var g = el('div', 'grow');
         g.appendChild(el('span', 't', x.servico));
-        var sub = [x.utilizador, x.guardada_em ? 'palavra-passe: ' + x.guardada_em : null].filter(Boolean).join(' · ');
+        var sub = [x.utilizador, x.bw_item_id ? 'no Bitwarden' : (x.guardada_em ? 'palavra-passe: ' + x.guardada_em : null)].filter(Boolean).join(' · ');
         if (sub) g.appendChild(el('span', 's', sub));
         g.title = 'Editar';
         g.onclick = function () { fiAcessoJanela(p.id, x); };
@@ -1347,6 +1355,12 @@ function fiAcessosPintar() {
           a.href = x.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
           r.appendChild(a);
         }
+        if (x.bw_item_id && FI.bw && FI.bw.cofre) {
+          var bwl = el('a', 'fi-ac-ir', 'Bitwarden');
+          bwl.href = FI.bw.cofre + '/#/vault?itemId=' + encodeURIComponent(x.bw_item_id);
+          bwl.target = '_blank'; bwl.rel = 'noopener noreferrer'; bwl.title = 'Abrir a entrada no Bitwarden';
+          r.appendChild(bwl);
+        }
         if (x.utilizador) r.appendChild(fiBotaoCopiar(x.utilizador));
         r.appendChild(fiEstrela(x.favorito, function () { fiFavAcesso(x); }));
         caixa.appendChild(r);
@@ -1359,7 +1373,9 @@ function fiAcessosPintar() {
   nova.onclick = function () { fiAcessoJanela(p.id, {}); };
   acts.appendChild(nova);
   c.appendChild(acts);
-  c.appendChild(el('p', 'fi-cx-av', 'Aqui fica o mapa das contas — utilizador, onde está a palavra-passe e como se recupera. A palavra-passe em si não entra no Farol.'));
+  c.appendChild(el('p', 'fi-cx-av', FI.bw && FI.bw.ligado
+    ? 'Cada conta criada aqui é criada no teu Bitwarden, na pasta «Farol». A palavra-passe fica só lá; o Farol guarda o resto.'
+    : 'Aqui fica o mapa das contas — utilizador, onde está a palavra-passe e como se recupera. A palavra-passe em si não entra no Farol.'));
 }
 
 function fiFavAcesso(x) {
@@ -1407,20 +1423,46 @@ function fiAcessoJanela(pid, x) {
   par.appendChild(campo('Endereço', url));
   c.appendChild(par);
   c.appendChild(campo('Utilizador', utilizador));
-  var par2 = el('div', 'fi-par2');
-  par2.appendChild(campo('Onde está a palavra-passe', onde));
-  par2.appendChild(campo('Segundo fator', f2));
-  c.appendChild(par2);
-  c.appendChild(dl);
+  var bwOn = Boolean(FI.bw && FI.bw.ligado && FI.bw.desbloqueado);
+  var pw = null;
+  if (bwOn) {
+    pw = document.createElement('input');
+    pw.type = 'password'; pw.autocomplete = 'new-password'; pw.spellcheck = false;
+    pw.placeholder = x.bw_item_id ? 'deixa em branco para não mudar' : 'escreve ou gera';
+    var linhaPw = el('div'); linhaPw.style.cssText = 'display:flex;gap:6px;align-items:center';
+    pw.style.flex = '1 1 auto';
+    linhaPw.appendChild(pw);
+    var ver = el('button', 'btn small', 'mostrar'); ver.type = 'button';
+    ver.onclick = function () { var v = pw.type === 'password'; pw.type = v ? 'text' : 'password'; ver.textContent = v ? 'esconder' : 'mostrar'; };
+    var gerar = el('button', 'btn small', 'Gerar'); gerar.type = 'button';
+    gerar.onclick = function () {
+      gerar.disabled = true;
+      apiGestao('/api/contas-online/gerar', { method: 'POST' })
+        .then(function (r) { pw.value = r.palavra_passe || ''; pw.type = 'text'; ver.textContent = 'esconder'; },
+              function (e) { toast(e.message || 'Não foi possível gerar.'); })
+        .then(function () { gerar.disabled = false; });
+    };
+    linhaPw.appendChild(ver); linhaPw.appendChild(gerar);
+    c.appendChild(campo(x.bw_item_id ? 'Palavra-passe nova (vai para o Bitwarden)' : 'Palavra-passe (vai para o Bitwarden)', linhaPw));
+    c.appendChild(campo('Segundo fator', f2));
+  } else {
+    var par2 = el('div', 'fi-par2');
+    par2.appendChild(campo('Onde está a palavra-passe', onde));
+    par2.appendChild(campo('Segundo fator', f2));
+    c.appendChild(par2);
+    c.appendChild(dl);
+  }
   c.appendChild(campo('Recuperação', rec));
   c.appendChild(campo('Nota', nota));
   var fl = el('label', 'fi-ck');
   var fav = document.createElement('input'); fav.type = 'checkbox'; fav.checked = Boolean(x.favorito);
   fl.appendChild(fav); fl.appendChild(document.createTextNode('Marcar como favorita (sobe ao topo)'));
   c.appendChild(fl);
-  c.appendChild(el('p', 'fi-cx-av', 'Não escrevas aqui a palavra-passe nem códigos: o Farol recusa-os.'));
+  c.appendChild(el('p', 'fi-cx-av', bwOn
+    ? 'A palavra-passe segue direta para o Bitwarden e não fica guardada no Farol. Na nota não escrevas palavras-passe nem códigos.'
+    : 'Não escrevas aqui a palavra-passe nem códigos: o Farol recusa-os.'));
 
-  var fechar = function () { dlg.close(); dlg.remove(); };
+  var fechar = function () { if (pw) pw.value = ''; dlg.close(); dlg.remove(); };
   var acabou = function () { fechar(); FI.acessos = null; if (FI.dados) fiAcessosLer(FI.dados.pessoa); };
   var fim = el('div'); fim.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px';
   if (x.id) {
@@ -1428,7 +1470,7 @@ function fiAcessoJanela(pid, x) {
     apagar.style.marginRight = 'auto';
     var certo = false;
     apagar.onclick = function () {
-      if (!certo) { certo = true; apagar.textContent = 'Carrega outra vez para apagar'; return; }
+      if (!certo) { certo = true; apagar.textContent = x.bw_item_id ? 'Outra vez: apaga aqui e manda para o lixo do Bitwarden' : 'Carrega outra vez para apagar'; return; }
       apagar.disabled = true;
       apiGestao('/api/contas-online/' + x.id, { method: 'DELETE' }).then(acabou, function (e) { apagar.disabled = false; toast(e.message || 'Não foi possível apagar.'); });
     };
@@ -1439,7 +1481,10 @@ function fiAcessoJanela(pid, x) {
   gravar.onclick = function () {
     if (!servico.value.trim()) { toast('Falta o serviço.'); servico.focus(); return; }
     var corpo = { person_id: pid, servico: servico.value, url: url.value, utilizador: utilizador.value, categoria: cat.value,
-                  guardada_em: onde.value, dois_fatores: f2.value, recuperacao: rec.value, nota: nota.value, favorito: fav.checked };
+                  dois_fatores: f2.value, recuperacao: rec.value, nota: nota.value, favorito: fav.checked };
+    if (!bwOn) corpo.guardada_em = onde.value;
+    if (pw && pw.value) corpo.palavra_passe = pw.value;
+    if (bwOn && x.id && !x.bw_item_id) corpo.para_bitwarden = true;
     gravar.disabled = true;
     apiGestao(x.id ? '/api/contas-online/' + x.id : '/api/contas-online',
               { method: x.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })

@@ -78,3 +78,6 @@ CREATE TABLE IF NOT EXISTS fam_acessos (
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS fam_acessos_pessoa ON fam_acessos (person_id);
+-- A entrada correspondente no Bitwarden (29 nov 2026): o Farol cria a conta no
+-- cofre do Marco e guarda so o identificador; a palavra-passe fica la.
+ALTER TABLE fam_acessos ADD COLUMN IF NOT EXISTS bw_item_id TEXT;
