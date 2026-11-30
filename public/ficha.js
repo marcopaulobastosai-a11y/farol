@@ -1410,7 +1410,7 @@ function fiAcessoJanela(pid, x) {
   var url = entrada(x.url, 'ex.: portaldasfinancas.gov.pt');
   var utilizador = entrada(x.utilizador, 'email, NIF ou nome de utilizador');
   var cat = escolha(FI_AC_CAT, x.categoria || 'outro');
-  var onde = entrada(x.guardada_em, 'ex.: Porta-chaves iCloud');
+  var onde = entrada(x.id ? x.guardada_em : (x.guardada_em || 'Porta-chaves iCloud'), 'ex.: Porta-chaves iCloud');
   var dl = document.createElement('datalist'); dl.id = 'fiAcOnde';
   FI_AC_ONDE.forEach(function (o) { dl.appendChild(new Option(o)); });
   onde.setAttribute('list', 'fiAcOnde');
