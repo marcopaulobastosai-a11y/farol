@@ -648,8 +648,7 @@ function dcLateral(base, redesenhar, naArea){
   return nav;
 }
 
-/* A pagina de uma area: as sub-areas em pilulas, e numa empresa do
-   Profissional a Papelada por cima (papelada.js). */
+/* A pagina de uma area: as sub-areas em pilulas. */
 function dcCabecaArea(caixa){
   if (typeof DOCS_AREA === 'undefined' || !DOCS_AREA || DOCS_AREA === 'sem') return;
   var c = dcCtx(DOCS_AREA); if (!c) return;
@@ -666,17 +665,8 @@ function dcCabecaArea(caixa){
     });
     caixa.appendChild(ch);
   }
-  if (c.parent_id && typeof ppCartao === 'function' && dcNorm(topo.name).indexOf('profissional') === 0) {
-    var a = typeof aeAreaAtiva === 'function' ? aeAreaAtiva() : null;
-    /* Aqui a Papelada abre fechada: e longa, e quem vem aos Documentos vem
-       pelos papeis. Abre-se com um clique, sem mexer no cartao da visao geral. */
-    var antes = window.PP && PP.aberto ? PP.aberto[c.id] : undefined;
-    try {
-      if (window.PP && PP.aberto && antes === undefined) PP.aberto[c.id] = false;
-      var pp = ppCartao(c.id, a); if (pp) caixa.appendChild(pp);
-    } catch (e) { console.error('[farol] papelada nos documentos', e); }
-    if (window.PP && PP.aberto && antes === undefined) delete PP.aberto[c.id];
-  }
+  /* 1 dez: a Papelada da empresa deixou de estar aqui; tem separador seu
+     na area (areas-molde.js), longe da lista dos papeis. */
 }
 
 /* -------------------- o dossie da contabilidade (18 nov 2026) --------------------
