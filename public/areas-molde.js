@@ -24,11 +24,16 @@ var MO_TABS = [
   ['despesas', 'Despesas'],
   ['movimentos', 'Movimentos'],
   ['documentos', 'Documentos'],
+  ['papelada', 'Papelada'],
   ['pessoas', 'Pessoas'],
   ['notas', 'Notas']
 ];
 var MO_DELA = { agenda: true, despesas: true, documentos: true };
-var MO_PROPRIAS = { movimentos: true, pessoas: true, notas: true };
+var MO_PROPRIAS = { movimentos: true, papelada: true, pessoas: true, notas: true };
+/* 1 dez: a Papelada da empresa saiu dos Documentos para um separador seu.
+   Quem vem aos Documentos vem pelos papeis; quem quer saber o que falta a uma
+   empresa vem a Papelada. So existe nas areas que a tem (o Profissional). */
+var MO_SO_EM = { papelada: { profissional: true } };
 var MO_VIA = { movimento: 'marcado', despesa: 'pela despesa', projeto: 'pelo projeto', categoria: 'pela categoria', conta: 'pela conta' };
 
 var MO_CSS = [
@@ -67,6 +72,8 @@ var MO_CSS = [
   '.mo-notas button:hover{border-color:var(--accent)}',
   '.mo-notas small{display:block;color:var(--muted);font-size:.75rem;margin-top:4px;white-space:pre-line;max-height:3.2em;overflow:hidden}',
   '.mo-vazio{color:var(--muted);font-size:.875rem;margin:4px 0}',
+  '.mo-progs button.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink);font-weight:500}',
+  '.mo-pp > .card{margin:0}',
   /* 1 nov: programas, filtros e numeros numa so linha */
   '.mo-linha{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 14px}',
   '.mo-linha > .mo-progs{margin:0;flex:none;gap:6px}',
@@ -123,6 +130,7 @@ function moTabs(a, ativo){
   var bar = el('div', 'mo-tabs');
   bar.setAttribute('role', 'tablist');
   MO_TABS.forEach(function(t){
+    if (MO_SO_EM[t[0]] && !MO_SO_EM[t[0]][a.view]) return;
     var b = el('button', t[0] === ativo ? 'on' : '', t[1]);
     b.type = 'button';
     b.setAttribute('role', 'tab');
@@ -327,11 +335,52 @@ function moCabeca(titulo, nome){
   return h;
 }
 
+/* ------------------------------ Papelada ------------------------------
+   O cartao da papelada (papelada.js) de uma sub-area. Com uma sub-area
+   escolhida no «Onde» e essa; sem escolha, pilulas para escolher, e fica
+   lembrada a ultima. */
+function moPagPapelada(a, box, alvo){
+  var subs = alvo.subs || [];
+  if (!subs.length || typeof ppCartao !== 'function'){
+    var v = el('div', 'card mo-pag');
+    v.appendChild(moCabeca('Papelada', alvo.nome));
+    v.appendChild(el('p', 'mo-vazio', 'Esta área não tem empresas.'));
+    box.appendChild(v);
+    return;
+  }
+  var id = alvo.alvoId !== alvo.area.id ? alvo.alvoId : null;
+  if (!id){
+    var lem = MO.ppSub;
+    if (lem === undefined){ try { lem = Number(localStorage.getItem('farol.papelada.sub')) || null; } catch (e) { lem = null; } }
+    id = subs.some(function(s){ return s.id === lem; }) ? lem : subs[0].id;
+    var ch = el('div', 'mo-progs');
+    ch.appendChild(el('span', 'mo-l', 'Empresa'));
+    subs.forEach(function(s){
+      var b = el('button', s.id === id ? 'on' : '', s.name);
+      b.type = 'button';
+      b.addEventListener('click', function(){
+        MO.ppSub = s.id;
+        try { localStorage.setItem('farol.papelada.sub', String(s.id)); } catch (e) {}
+        aeRenderArea(a);
+      });
+      ch.appendChild(b);
+    });
+    box.appendChild(ch);
+  }
+  /* Aqui a papelada e a pagina inteira: abre sempre aberta. */
+  if (window.PP && PP.aberto) delete PP.aberto[id];
+  var w = el('div', 'mo-pp');
+  var c = ppCartao(id, a);
+  if (c) w.appendChild(c);
+  box.appendChild(w);
+}
+
 function moPagina(a, box, k){
   var alvo = moAlvo(a);
   clear(box);
   box.appendChild(moTabs(a, k));
   if (!alvo) return;
+  if (k === 'papelada'){ moPagPapelada(a, box, alvo); return; }
   var card = el('div', 'card mo-pag');
   var titulo = MO_TABS.filter(function(t){ return t[0] === k; })[0][1];
   card.appendChild(moCabeca(titulo, alvo.nome));
