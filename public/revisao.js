@@ -219,7 +219,7 @@ function rvRender(){
   var cc = rvCcPendentes();
   var passos = ['caixa', 'contas', 'atraso', 'programas', 'proximos'];
   /* O stock de emergencia (19 nov 2026): um passo so quando ha algo a tratar. */
-  var em = typeof window.emParaRevisao === 'function' ? window.emParaRevisao() : null;
+  var em = typeof window.seParaRevisao === 'function' ? window.seParaRevisao() : null;
   if (em) passos.push('emergencia');
   var vistos = passos.filter(function(k){ return RV.vistos[k]; }).length;
 
