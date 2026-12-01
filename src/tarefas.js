@@ -374,6 +374,10 @@ async function fechar(id, estado) {
     `INSERT INTO task_documents (task_id, document_id, papel, valor)
      SELECT $2, document_id, papel, valor FROM task_documents WHERE task_id = $1`, [id, copia.id]);
   await query('DELETE FROM task_documents WHERE task_id = $1', [id]);
+  /* Os emails enviados tambem ficam com a vez que se fechou (1 dez 2026): a
+     rotina do SAF-T de novembro dizia «enviado 01/11» (o de outubro) e, ao
+     concluir, saltava a janela do email por julgar que ja tinha ido. */
+  await query('UPDATE email_envios SET task_id = $2 WHERE task_id = $1', [id, copia.id]);
   /* Os ficheiros da caixa que deram a fatura e o comprovativo desta vez vao
      com ela: nos Arrumados o cartao aponta para o que se pagou, nao para a
      rotina que ja anda no mes seguinte. */

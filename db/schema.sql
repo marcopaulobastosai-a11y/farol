@@ -1485,3 +1485,13 @@ DROP TRIGGER IF EXISTS presentes_passo ON task_items;
 CREATE TRIGGER presentes_passo
   AFTER INSERT OR UPDATE OF done ON task_items
   FOR EACH ROW EXECUTE FUNCTION presentes_passo();
+
+-- Emails de rotinas (1 dez 2026): cada envio fica com a vez da rotina que se
+-- fechou a seguir a ele, e nao com a rotina, que ja anda no mes seguinte.
+-- Idempotente: o que ja esta numa copia fechada nao tem copias depois de si.
+UPDATE email_envios e
+   SET task_id = (SELECT c.id FROM tasks c
+                   WHERE c.series_id = e.task_id AND c.completed_at >= e.created_at
+                   ORDER BY c.completed_at LIMIT 1)
+ WHERE EXISTS (SELECT 1 FROM tasks c
+                WHERE c.series_id = e.task_id AND c.completed_at >= e.created_at);
