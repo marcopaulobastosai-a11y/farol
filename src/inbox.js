@@ -1963,6 +1963,8 @@ function instalar(app) {
    * rotas pendurem-lhe um ficheiro sem passar pela triagem: o item nasce ja
    * catalogado, aprovado e no arquivo, porque o documento ja foi decidido.
    * ---------------------------------------------------------------- */
+  /* Tambem a usa o cofre da Familia (fotografia do cartao). */
+  module.exports.anexarAoDocumento = (...a) => anexarAoDocumento(...a);
   async function anexarAoDocumento(docId, buffer, nome, mime) {
     const doc = await all('SELECT id, name FROM documents WHERE id = $1', [docId]);
     if (!doc.length) { const e = new Error('Documento não encontrado.'); e.status = 404; throw e; }

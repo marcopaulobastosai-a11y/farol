@@ -1138,7 +1138,14 @@ function fiCofrePintar() {
     var t = el('div', 'fi-col-t', 'Cartões');
     if (contas.length) t.style.marginTop = '.8rem';
     c.appendChild(t);
-    cartoes.forEach(function (x) { linha(x, x.nome, fiCartaoTexto(x), null); });
+    cartoes.forEach(function (x) {
+      linha(x, x.nome, fiCartaoTexto(x), null);
+      if (x.ficheiro) {
+        var a = el('a', 'fi-ac-ir', 'foto');
+        a.href = '/api/inbox/' + x.ficheiro + '/ficheiro'; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Fotografia da frente do cartão';
+        var ult = c.lastChild; ult.insertBefore(a, ult.querySelector('.fi-copiar, .fi-estrela') || ult.lastChild);
+      }
+    });
   }
 
   var acts = el('div', 'fi-cx-acts');
@@ -1192,7 +1199,7 @@ function fiCofreJanela(pid, x, depois) {
   par.appendChild(campo('Tipo', sub));
   c.appendChild(par);
 
-  var iban = null, u4 = null, val = null;
+  var iban = null, u4 = null, val = null, foto = null;
   if (conta) {
     iban = entrada('text', fiIbanBonito(x.iban), 'PT50 0000 0000 0000 0000 0000 0');
     iban.autocomplete = 'off'; iban.spellcheck = false;
@@ -1204,6 +1211,19 @@ function fiCofreJanela(pid, x, depois) {
     par2.appendChild(campo('Últimos 4 dígitos', u4));
     par2.appendChild(campo('Validade', val));
     c.appendChild(par2);
+    /* A frente do cartao, so a frente: o verso traz o codigo de seguranca,
+       que fica (com o PIN) na app Palavras-passe da Apple. */
+    foto = document.createElement('input');
+    foto.type = 'file'; foto.accept = 'image/*,application/pdf';
+    var lf = campo(x.ficheiro ? 'Fotografia da frente (substituir)' : 'Fotografia da frente', foto);
+    if (x.ficheiro) {
+      var vf = el('a', null, 'ver a atual');
+      vf.href = '/api/inbox/' + x.ficheiro + '/ficheiro'; vf.target = '_blank'; vf.rel = 'noopener';
+      vf.style.cssText = 'font-size:.75rem;margin-left:6px';
+      lf.firstChild.after(vf);
+    }
+    c.appendChild(lf);
+    c.appendChild(el('p', 'fi-cx-av', 'Só a frente. O PIN e o código de segurança (verso) ficam na app Palavras-passe, nunca no Farol.'));
   }
   var nota = entrada('text', x.nota, conta ? 'ex.: titulares, para que serve' : 'ex.: associado à conta à ordem');
   c.appendChild(campo('Nota', nota));
@@ -1252,6 +1272,15 @@ function fiCofreJanela(pid, x, depois) {
     gravar.disabled = true;
     var o = { method: x.id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) };
     apiGestao(x.id ? '/api/cofre/' + x.id : '/api/cofre', o)
+      .then(function (r) {
+        var f = foto && foto.files && foto.files[0];
+        if (!f) return;
+        var fd = new FormData();
+        fd.append('foto', f);
+        toast('A guardar a fotografia…');
+        return fetch('/api/cofre/' + (x.id || (r && r.id)) + '/foto', { method: 'POST', body: fd, credentials: 'same-origin' })
+          .then(function (res) { if (!res.ok) return res.json().then(function (j) { throw new Error(j.error || 'Não foi possível guardar a fotografia.'); }); });
+      })
       .then(acabou, function (e) { gravar.disabled = false; toast(e.message || 'Não foi possível gravar.'); });
   };
   fim.appendChild(cancelar); fim.appendChild(gravar);

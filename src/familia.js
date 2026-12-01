@@ -16,6 +16,8 @@ const fs = require('fs');
 const path = require('path');
 const { query } = require('./db');
 const bw = require('./bitwarden');
+const multer = require('multer');
+const fotoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
 
 const all = async (sql, params) => (await query(sql, params)).rows;
 const limpar = (v) => { if (v === undefined || v === null) return null; const s = String(v).trim(); return s ? s : null; };
@@ -159,6 +161,33 @@ function instalar(app, { sessao, ehAdmin, authAtiva }) {
   app.delete('/api/cofre/:id(\\d+)', async (req, res) => {
     try { await exigeCofre(req); await query('DELETE FROM fam_cofre WHERE id = $1', [Number(req.params.id)]); res.json({ ok: true }); }
     catch (e) { falha(res, e, 'apagar do cofre'); }
+  });
+
+  /* ---------------- fotografia do cartao ---------------- */
+  /* O Marco quer (1 dez 2026) a fotografia da FRENTE de cada cartao no Farol;
+     o PIN e o codigo de seguranca ficam na app Palavras-passe da Apple, nunca
+     aqui. A fotografia vira um documento da pessoa, ligado ao cartao. */
+  app.post('/api/cofre/:id(\\d+)/foto', fotoUpload.single('foto'), async (req, res) => {
+    try {
+      await exigeCofre(req);
+      const f = req.file;
+      if (!f) throw erro(400, 'Escolhe a fotografia.');
+      if (!/^image\//.test(f.mimetype) && f.mimetype !== 'application/pdf') throw erro(400, 'A fotografia tem de ser uma imagem ou um PDF.');
+      const id = Number(req.params.id);
+      const c = (await all('SELECT person_id, tipo, nome, entidade, ultimos4 FROM fam_cofre WHERE id = $1', [id]))[0];
+      if (!c) throw erro(404, 'Cartão não encontrado.');
+      const inbox = require('./inbox');
+      if (typeof inbox.anexarAoDocumento !== 'function' || !inbox.bucketPronto()) throw erro(503, 'O armazenamento de ficheiros ainda não está pronto.');
+      const nome = ['Cartão', c.entidade, c.nome, c.ultimos4 ? '···' + c.ultimos4 : null].filter(Boolean).join(' ') + ' (frente)';
+      const doc = (await all(
+        `INSERT INTO documents (name, person_id, kind, aprovado, origin, sort)
+         VALUES ($1, $2, 'cartao', TRUE, 'real', COALESCE((SELECT max(sort) + 1 FROM documents), 1)) RETURNING id`,
+        [nome, c.person_id]))[0].id;
+      try { await inbox.anexarAoDocumento(doc, f.buffer, f.originalname || 'cartao.jpg', f.mimetype); }
+      catch (e) { await query('DELETE FROM documents WHERE id = $1', [doc]); throw e; }
+      await query('UPDATE fam_cofre SET document_id = $1 WHERE id = $2', [doc, id]);
+      res.json({ ok: true, document_id: doc });
+    } catch (e) { falha(res, e, 'guardar a fotografia do cartão'); }
   });
 
   /* ---------------- contas e acessos (o mapa, sem palavras-passe) ---------------- */
