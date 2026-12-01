@@ -111,6 +111,7 @@ var FI_CSS = [
   '.fi-ecra .fi-ac-proc{width:100%;margin:0 0 .4rem;padding:6px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:.8125rem;background:var(--surface);color:var(--ink)}',
   '.fi-ecra .fi-ac-2f{font-family:var(--mono);font-size:.625rem;letter-spacing:.04em;padding:1px 6px;border-radius:6px;background:var(--line-soft);color:var(--ink-2);white-space:nowrap}',
   '.fi-ecra .fi-ac-2f.sem{background:#fbe9e7;color:#a3402e}',
+  '.fi-ecra button.fi-ac-ir{background:none;cursor:pointer;font:inherit;font-size:.75rem;white-space:nowrap}',
   '.fi-ecra .fi-ac-ir{font-size:.75rem;color:var(--ink-2);text-decoration:none;padding:2px 6px;border:1px solid var(--line);border-radius:6px}',
   '.fi-cxd label{display:flex;flex-direction:column;gap:4px;font-size:.75rem;color:var(--muted)}',
   '.fi-cxd label.fi-ck{flex-direction:row;align-items:center;gap:8px;font-size:.8125rem;color:var(--ink)}',
@@ -1140,6 +1141,20 @@ function fiCofrePintar() {
     c.appendChild(t);
     cartoes.forEach(function (x) {
       linha(x, x.nome, fiCartaoTexto(x), null);
+      /* Atalho para a app Palavras-passe da Apple, onde vivem o PIN e o CVV:
+         a Apple nao deixa abrir uma entrada por link, por isso copia-se o nome
+         da entrada para colar na pesquisa da app. */
+      var chave = fiCartaoChaveApple(x);
+      var pp = el('button', 'fi-ac-ir', '🔑 PIN/CVV');
+      pp.type = 'button';
+      pp.title = 'Copiar «' + chave + '» para procurar na app Palavras-passe';
+      pp.onclick = function (ev) {
+        ev.stopPropagation();
+        var ok = function () { toast('Copiado: «' + chave + '». Abre a app Palavras-passe e cola na pesquisa (⌘F, ⌘V).'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(chave).then(ok, function () { window.prompt('Copia e procura na app Palavras-passe:', chave); });
+        else window.prompt('Copia e procura na app Palavras-passe:', chave);
+      };
+      var ult0 = c.lastChild; ult0.insertBefore(pp, ult0.lastChild);
       if (x.ficheiro) {
         var a = el('a', 'fi-ac-ir', 'foto');
         a.href = '/api/inbox/' + x.ficheiro + '/ficheiro'; a.target = '_blank'; a.rel = 'noopener'; a.title = 'Fotografia da frente do cartão';
@@ -1290,6 +1305,13 @@ function fiCofreJanela(pid, x, depois) {
   document.body.appendChild(dlg);
   dlg.showModal();
   nome.focus();
+}
+
+/* O nome da entrada do cartao na app Palavras-passe: «Cartão CA CCCAM ···5610». */
+function fiCartaoChaveApple(x) {
+  var ent = String(x.entidade || '').trim();
+  if (/cr[eé]dito agr[ií]cola/i.test(ent)) ent = 'CA';
+  return ['Cartão', ent, x.nome, x.ultimos4 ? '···' + x.ultimos4 : null].filter(Boolean).join(' ');
 }
 
 /* ---------------- contas e acessos ---------------- */
