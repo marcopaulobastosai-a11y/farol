@@ -18,25 +18,25 @@
 
 var HT_CSS =
   /* --- a faixa numa linha --- */
-  '#htFaixa{display:flex;align-items:stretch;gap:8px;margin-bottom:12px;flex-wrap:wrap}' +
-  '#htFaixa > .se-banner,#htFaixa > .mn-banner{flex:0 1 250px;min-width:200px;margin:0 !important;padding:8px 12px !important;' +
+  '#view-hoje #htFaixa{display:flex;align-items:stretch;gap:8px;margin-bottom:12px;flex-wrap:wrap}' +
+  '#view-hoje #htFaixa > .se-banner,#view-hoje #htFaixa > .mn-banner{flex:0 1 230px;min-width:190px;margin:0 !important;padding:8px 12px !important;' +
     'display:flex;align-items:center;gap:10px;border-radius:12px;box-shadow:none}' +
-  '#htFaixa > .se-banner > div,#htFaixa > .mn-banner > div{min-width:0;flex:1}' +
-  '#htFaixa > .se-banner b,#htFaixa > .mn-banner b{display:block;font-size:.8125rem;line-height:1.25}' +
-  '#htFaixa > .se-banner span,#htFaixa > .mn-banner .mn-bs{display:block;font-size:.6875rem;line-height:1.3;opacity:.85;' +
+  '#view-hoje #htFaixa > .se-banner > div,#view-hoje #htFaixa > .mn-banner > div{min-width:0;flex:1}' +
+  '#view-hoje #htFaixa > .se-banner b,#view-hoje #htFaixa > .mn-banner b{display:block;font-size:.8125rem;line-height:1.25}' +
+  '#view-hoje #htFaixa > .se-banner span,#view-hoje #htFaixa > .mn-banner .mn-bs{display:block;font-size:.6875rem;line-height:1.3;opacity:.85;' +
     'white-space:normal;margin-top:1px}' +
-  '#htFaixa > .se-banner .btn,#htFaixa > .mn-banner .btn{flex:none;padding:4px 10px;font-size:.75rem;min-height:0}' +
-  '#htFaixa > .se-banner .btn{font-size:0;padding:4px 10px}' +
-  '#htFaixa > .se-banner .btn::after{content:"Compras";font-size:.75rem}' +
-  '#htFaixa > .card{flex:1 1 560px;min-width:0;margin:0 !important;padding:6px 8px}' +
-  '#htFaixa > .card > header{display:none}' +
-  '#htFaixa .tiles{gap:6px;grid-template-columns:repeat(5,minmax(0,1fr))}' +
-  '#htFaixa .tile{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:center;padding:6px 10px;box-shadow:none;min-width:0}' +
-  '#htFaixa .tile .v{grid-row:1 / span 2;grid-column:1;font-size:1.35rem;margin:0;line-height:1}' +
-  '#htFaixa .tile .k{grid-column:2;font-size:.75rem;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-  '#htFaixa .tile .n{grid-column:2;font-size:.625rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
-  '@media (max-width:760px){#htFaixa .tiles{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}' +
-    '#htFaixa > .se-banner,#htFaixa > .mn-banner{flex:1 1 100%}}' +
+  '#view-hoje #htFaixa > .se-banner .btn,#view-hoje #htFaixa > .mn-banner .btn{flex:none;padding:4px 10px;font-size:.75rem;min-height:0}' +
+  '#view-hoje #htFaixa > .se-banner .btn{font-size:0;padding:4px 10px}' +
+  '#view-hoje #htFaixa > .se-banner .btn::after{content:"Compras";font-size:.75rem}' +
+  '#view-hoje #htFaixa > .card{flex:1 1 560px;min-width:0;margin:0 !important;padding:6px 8px}' +
+  '#view-hoje #htFaixa > .card > header{display:none}' +
+  '#view-hoje #htFaixa .tiles{gap:6px;grid-template-columns:repeat(5,minmax(0,1fr))}' +
+  '#view-hoje #htFaixa .tile{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:center;padding:6px 10px;box-shadow:none;min-width:0}' +
+  '#view-hoje #htFaixa .tile .v{grid-row:1 / span 2;grid-column:1;font-size:1.35rem;margin:0;line-height:1}' +
+  '#view-hoje #htFaixa .tile .k{grid-column:2;font-size:.75rem;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '#view-hoje #htFaixa .tile .n{grid-column:2;font-size:.625rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+  '@media (max-width:760px){#view-hoje #htFaixa .tiles{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}' +
+    '#view-hoje #htFaixa > .se-banner,#view-hoje #htFaixa > .mn-banner{flex:1 1 100%}}' +
   /* --- o titulo: data por baixo, caras a frente --- */
   'body.ht-hoje .topbar > div:first-child{flex-direction:column;align-items:flex-start;gap:0}' +
   'body.ht-hoje .topbar .sub{margin-top:2px}' +
