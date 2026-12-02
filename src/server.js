@@ -913,6 +913,8 @@ financas.instalar(app);
 /* Open Banking (Enable Banking): o Farol le sozinho os movimentos do banco. */
 const banco = require('./banco');
 banco.instalar(app, { financas });
+const automacoes = require('./automacoes');
+automacoes.instalar(app);
 const t212 = require('./t212');
 t212.instalar(app, { financas });
 

@@ -1,0 +1,120 @@
+'use strict';
+/**
+ * Farol - tarefas que arrancam uma tarefa agendada do Claude.
+ *
+ * Uma tarefa do Farol pode ter `automacao` (ex.: 'extratos:ca-pessoal').
+ * Quando passa a «em curso», o Farol dispara a tarefa agendada ligada a esse
+ * tipo, pela API das rotinas do Claude, com o id da tarefa e o banco no texto.
+ * A tarefa agendada corre no Mac do Marco (Chrome), pede-lhe os codigos de
+ * entrada, extrai os documentos e no fim fecha a tarefa no Farol.
+ *
+ * Credenciais (do Marco, so nas Variables do Railway):
+ *   ROTINA_EXTRATOS_URL   - o URL /fire da tarefa agendada «Farol — Extratos mensais»
+ *   ROTINA_EXTRATOS_TOKEN - o token dessa tarefa (sk-ant-oat01-...)
+ *
+ * Cada tarefa dispara no maximo uma vez por prazo (tabela automacao_disparos);
+ * para repetir, «POST /api/automacoes/tarefas/:id/disparar» com {forcar:true}.
+ */
+const { query } = require('./db');
+const all = async (sql, params) => (await query(sql, params)).rows;
+
+/* Os portais com extratos mensais. A chave vai em tasks.automacao. */
+const PORTAIS = {
+  'extratos:ca-pessoal': 'Crédito Agrícola · Pessoal',
+  'extratos:ca-empresa': 'Crédito Agrícola · Empresa (Cúpula Arejada)',
+  'extratos:cgd': 'Caixa Geral de Depósitos',
+  'extratos:bankinter': 'Bankinter',
+  'extratos:activobank': 'ActivoBank',
+  'extratos:openbank': 'Openbank',
+  'extratos:revolut': 'Revolut',
+  'extratos:t212': 'Trading 212',
+};
+
+let pronto = null;
+function preparar() {
+  if (!pronto) pronto = (async () => {
+    await query('ALTER TABLE tasks ADD COLUMN IF NOT EXISTS automacao TEXT');
+    await query(`CREATE TABLE IF NOT EXISTS automacao_disparos (
+      id SERIAL PRIMARY KEY,
+      task_id INTEGER NOT NULL,
+      automacao TEXT NOT NULL,
+      prazo DATE,
+      resultado TEXT,
+      sessao TEXT,
+      criado TIMESTAMPTZ NOT NULL DEFAULT now())`);
+  })().catch((e) => { pronto = null; throw e; });
+  return pronto;
+}
+
+function rotina(automacao) {
+  if (String(automacao || '').startsWith('extratos:')) {
+    return { url: process.env.ROTINA_EXTRATOS_URL, token: process.env.ROTINA_EXTRATOS_TOKEN };
+  }
+  return { url: null, token: null };
+}
+
+async function disparar(taskId, opts) {
+  await preparar();
+  const t = (await all(`SELECT id, title, automacao, status, to_char(due_on,'YYYY-MM-DD') AS due_on FROM tasks WHERE id = $1`, [taskId]))[0];
+  if (!t || !t.automacao) return { disparada: false, motivo: 'sem_automacao' };
+  const forcar = opts && opts.forcar;
+  if (!forcar) {
+    const ja = await all(`SELECT 1 FROM automacao_disparos WHERE task_id = $1 AND prazo IS NOT DISTINCT FROM $2 AND resultado = 'disparada'`, [t.id, t.due_on]);
+    if (ja.length) return { disparada: false, motivo: 'ja_disparada' };
+  }
+  const { url, token } = rotina(t.automacao);
+  let resultado = 'sem_token', sessao = null;
+  if (url && token) {
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'anthropic-version': '2023-06-01', 'anthropic-beta': 'experimental-cc-routine-2026-04-01', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Pedido do Farol: tarefa n.º ' + t.id + ' («' + t.title + '»), automacao=' + t.automacao +
+          ' (' + (PORTAIS[t.automacao] || t.automacao) + '), prazo ' + (t.due_on || '—') + '. Usa este número como TAREFA.' }),
+      });
+      const txt = await r.text().catch(() => '');
+      if (r.ok) { resultado = 'disparada'; try { sessao = JSON.parse(txt).claude_code_session_url || null; } catch (e) {} }
+      else { resultado = 'http_' + r.status; console.warn('[farol] automacao: a rotina respondeu', r.status, txt.slice(0, 200)); }
+    } catch (e) { resultado = 'rede'; console.warn('[farol] automacao:', e.message); }
+  }
+  await query('INSERT INTO automacao_disparos (task_id, automacao, prazo, resultado, sessao) VALUES ($1,$2,$3,$4,$5)', [t.id, t.automacao, t.due_on, resultado, sessao]);
+  return { disparada: resultado === 'disparada', motivo: resultado, sessao };
+}
+
+/* Chamado pelo tarefas.js depois de gravar uma alteracao: so faz alguma coisa
+   quando a tarefa passou a «em curso». Nunca deixa a gravacao falhar. */
+async function aoMudarEstado(taskId, novoEstado) {
+  if (novoEstado !== 'em_curso') return null;
+  try { return await disparar(taskId); }
+  catch (e) { console.error('[farol] automacao ' + taskId + ':', e.message); return null; }
+}
+
+function instalar(app) {
+  preparar().catch((e) => console.error('[farol] automacoes:', e.message));
+  app.get('/api/automacoes', async (_req, res) => {
+    try {
+      await preparar();
+      const tarefas = await all(`SELECT id, title, automacao, status, to_char(due_on,'YYYY-MM-DD') AS due_on, repeat_rule
+                                   FROM tasks WHERE automacao IS NOT NULL AND origin = 'real' ORDER BY id`);
+      const disparos = await all('SELECT task_id, automacao, to_char(prazo,\'YYYY-MM-DD\') AS prazo, resultado, sessao, criado FROM automacao_disparos ORDER BY id DESC LIMIT 50');
+      res.json({ portais: PORTAIS, configurado: { extratos: Boolean(process.env.ROTINA_EXTRATOS_URL && process.env.ROTINA_EXTRATOS_TOKEN) }, tarefas, disparos });
+    } catch (e) { res.status(500).json({ error: 'Não foi possível ler as automações.' }); }
+  });
+  /* Liga uma tarefa a um portal (ou desliga, com automacao null). */
+  app.put('/api/automacoes/tarefas/:id(\\d+)', async (req, res) => {
+    try {
+      await preparar();
+      const a = req.body && req.body.automacao ? String(req.body.automacao) : null;
+      if (a && !PORTAIS[a]) return res.status(400).json({ error: 'Automação desconhecida.' });
+      const r = await all("UPDATE tasks SET automacao = $2, updated_at = now() WHERE id = $1 AND origin = 'real' RETURNING id", [req.params.id, a]);
+      if (!r.length) return res.status(404).json({ error: 'Tarefa não encontrada.' });
+      res.json({ ok: true });
+    } catch (e) { res.status(500).json({ error: 'Não foi possível gravar.' }); }
+  });
+  app.post('/api/automacoes/tarefas/:id(\\d+)/disparar', async (req, res) => {
+    try { res.json(await disparar(Number(req.params.id), { forcar: Boolean(req.body && req.body.forcar) })); }
+    catch (e) { res.status(500).json({ error: e.message }); }
+  });
+}
+
+module.exports = { instalar, preparar, disparar, aoMudarEstado, PORTAIS };

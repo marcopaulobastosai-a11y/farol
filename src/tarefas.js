@@ -517,6 +517,9 @@ async function alterar(id, b) {
     try { await require('./inbox').pessoaDoPagamento(id); }
     catch (err) { console.warn('[farol] pessoa do pagamento ' + id + ':', err.message); }
   }
+  /* Tarefa ligada a uma tarefa agendada do Claude (extratos mensais): ao
+     passar a «em curso», arranca-a. Nao espera nem falha a gravacao. */
+  if (b.status === 'em_curso') require('./automacoes').aoMudarEstado(id, 'em_curso');
   if (fecha) return fechar(id, b.status);
   return true;
 }
