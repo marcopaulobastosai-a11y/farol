@@ -28,19 +28,33 @@ select{font:inherit;padding:.3rem;border-radius:6px;border:1px solid var(--line)
 .ok{color:var(--ok)}.aviso{color:var(--aviso)}.erro{color:var(--erro)}.muted{color:var(--muted)}
 .msg{padding:.7rem .9rem;border-radius:8px;margin:.75rem 0;border:1px solid var(--line);background:var(--surface)}
 .linha{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+/* Dentro do Farol (Finanças › Bancos) a página vem num iframe: sem cabeçalho nem margens. */
+html.embed body{background:transparent}
+html.embed main{max-width:none;padding:0 0 1rem}
+html.embed .so-fora{display:none}
 </style>
 </head>
 <body>
 <main>
-  <p><a href="/">← Farol</a></p>
-  <h1>Ligação ao banco</h1>
+  <p class="so-fora"><a href="/">← Farol</a></p>
+  <h1 class="so-fora">Ligação ao banco</h1>
   <p>O Farol lê sozinho os movimentos das contas autorizadas, de manhã (8h05) e à noite (21h05), por Open Banking (Enable Banking). A autorização faz-se no ecrã do próprio banco e tem prazo; antes de acabar, volta-se a ligar aqui.</p>
   <p class="muted">O banco só deixa ler cada conta 4 vezes por dia sem ti presente (as duas leituras automáticas gastam 3). Usa «Ler agora» com moderação: a mais, o banco recusa até ao dia seguinte.</p>
   <div id="aviso"></div>
   <div id="conteudo" class="muted">A ler…</div>
+  <h2>Trading 212</h2>
+  <p class="muted">Não é Open Banking: o Farol lê a conta Invest pela API da própria Trading 212, com uma chave só de leitura (variáveis <code>T212_API_KEY</code> e <code>T212_API_SECRET</code> no Railway), às 8h10 e às 21h10. Fica no âmbito «Investimentos».</p>
+  <div id="t212" class="muted">A ler…</div>
 </main>
 <script>
 (function(){
+  var EMBED = window.top !== window || new URLSearchParams(location.search).get('embed') != null;
+  if (EMBED) document.documentElement.classList.add('embed');
+  /* Diz ao Farol a altura, para o iframe crescer com o conteúdo. */
+  var avisarAltura = function(){ if (EMBED && window.parent) try { window.parent.postMessage({ farolBanco: true, altura: document.documentElement.scrollHeight }, location.origin); } catch (e) {} };
+  if (window.ResizeObserver) new ResizeObserver(avisarAltura).observe(document.body); else setInterval(avisarAltura, 1000);
+  /* O ecrã do banco não abre dentro de um iframe: vai-se na janela toda. */
+  var irPara = function(url){ if (EMBED) window.top.location.href = url; else location.href = url; };
   var C = document.getElementById('conteudo'), A = document.getElementById('aviso');
   var eur = function(v){ return v == null ? '—' : Number(v).toLocaleString('pt-PT',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' €'; };
   var dt = function(s){ if(!s) return '—'; var d = new Date(s); return d.toLocaleDateString('pt-PT') + ' ' + d.toLocaleTimeString('pt-PT',{hour:'2-digit',minute:'2-digit'}); };
@@ -111,7 +125,7 @@ select{font:inherit;padding:.3rem;border-radius:6px;border:1px solid var(--line)
     C.className = ''; C.innerHTML = h;
     Array.prototype.forEach.call(document.querySelectorAll('button.ligar'), function(b){
       b.onclick = function(){ b.disabled = true; b.textContent = 'A abrir o banco…';
-        var g = LIGS[+b.getAttribute('data-i')]; api('/api/financas/banco/ligar', 'POST', { banco: g.banco, pais: g.pais || 'PT', tipo: g.tipo }).then(function(r){ location.href = r.url; }, function(err){ A.innerHTML = '<div class="msg erro">' + esc(err.message) + '</div>'; b.disabled = false; b.textContent = 'Tentar outra vez'; }); };
+        var g = LIGS[+b.getAttribute('data-i')]; api('/api/financas/banco/ligar', 'POST', { banco: g.banco, pais: g.pais || 'PT', tipo: g.tipo }).then(function(r){ irPara(r.url); }, function(err){ A.innerHTML = '<div class="msg erro">' + esc(err.message) + '</div>'; b.disabled = false; b.textContent = 'Tentar outra vez'; }); };
     });
     var l = document.getElementById('ler');
     if (l) l.onclick = function(){ l.disabled = true; l.textContent = 'A ler o banco…';
@@ -122,6 +136,28 @@ select{font:inherit;padding:.3rem;border-radius:6px;border:1px solid var(--line)
   }
   function carregar(){ api('/api/financas/banco').then(desenhar, function(err){ C.className = 'erro'; C.textContent = err.message; }); }
   carregar();
+
+  /* Trading 212 */
+  var T = document.getElementById('t212');
+  function desenharT212(e){
+    var h = '';
+    if (!e.configurado) { T.className = ''; T.innerHTML = '<div class="msg aviso">Falta a chave: no Railway, serviço <b>farol</b>, Variables, acrescentar <code>T212_API_KEY</code> e <code>T212_API_SECRET</code>.</div>'; return; }
+    var u = e.ultima || {}, r = u.resumo || {};
+    h += '<div class="card"><table>' +
+      '<tr><th>Última leitura</th><td>' + dt(u.fim) + (u.origem ? ' · ' + esc(u.origem) : '') + (u.erro ? '<br><span class="erro">' + esc(u.erro) + '</span>' : '') + '</td></tr>' +
+      '<tr><th>Dinheiro por investir</th><td class="num">' + eur(r.dinheiro) + '</td></tr>' +
+      '<tr><th>Carteira (preço de mercado)</th><td class="num">' + eur(r.carteira) + '</td></tr>' +
+      '<tr><th>Total</th><td class="num"><b>' + eur(r.total) + '</b></td></tr>' +
+      '<tr><th>Investido</th><td class="num">' + eur(r.investido) + '</td></tr>' +
+      '<tr><th>Mais-valia por realizar</th><td class="num ' + (r.mais_valia_latente < 0 ? 'erro' : 'ok') + '">' + eur(r.mais_valia_latente) + '</td></tr>' +
+      '</table><div class="linha" style="margin-top:.6rem"><span class="muted">' + (u.fim ? 'Novos na última leitura: ' + (u.movimentos || 0) + ' movimento(s), ' + (u.dividendos || 0) + ' dividendo(s).' : '') + '</span><span style="flex:1"></span><button class="sec" id="lerT212">Ler agora</button></div></div>';
+    T.className = ''; T.innerHTML = h;
+    var b = document.getElementById('lerT212');
+    b.onclick = function(){ b.disabled = true; b.textContent = 'A ler a Trading 212…';
+      api('/api/financas/t212/sincronizar', 'POST', {}).then(function(){ carregarT212(); }, function(err){ A.innerHTML = '<div class="msg erro">' + esc(err.message) + '</div>'; b.disabled = false; b.textContent = 'Ler agora'; }); };
+  }
+  function carregarT212(){ api('/api/financas/t212').then(desenharT212, function(err){ T.className = 'erro'; T.textContent = err.message; }); }
+  carregarT212();
 })();
 </script>
 </body>

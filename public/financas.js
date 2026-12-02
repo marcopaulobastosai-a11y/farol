@@ -36,9 +36,22 @@ var FN = {
 function fnGuardar(){ try { localStorage.setItem('fnEstado', JSON.stringify({ aba: FN.aba, ambito: FN.ambito })); } catch (e) {} }
 
 var FN_ABAS = {
-  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['orcamentos','Orçamentos'],['analise','Análise'],['relatorios','Relatórios'],['cc','Contas correntes'],['partilhadas','Contas partilhadas'],['pessoas','Pessoas'],['categorias','Categorias & IA'],['area','Tarefas & papéis']],
+  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['orcamentos','Orçamentos'],['analise','Análise'],['relatorios','Relatórios'],['cc','Contas correntes'],['partilhadas','Contas partilhadas'],['pessoas','Pessoas'],['categorias','Categorias & IA'],['bancos','Bancos'],['area','Tarefas & papéis']],
   patrimonio: [['visao','Visão geral'],['contas','Contas'],['bens','Bens & dívidas'],['area','Tarefas & papéis']]
 };
+
+/* Finanças › Bancos: a página das ligações aos bancos (Open Banking e
+   Trading 212) dentro do Farol, num iframe que cresce com o conteúdo. */
+window.fn_financas_bancos = function(corpo){
+  var f = h('iframe', { src: '/banco.html?embed=1', title: 'Ligações aos bancos', style: 'width:100%;border:0;min-height:600px;display:block;background:transparent' });
+  corpo.appendChild(f);
+};
+window.addEventListener('message', function(ev){
+  if (ev.origin !== location.origin || !ev.data || !ev.data.farolBanco) return;
+  Array.prototype.forEach.call(document.querySelectorAll('iframe[src^="/banco.html"]'), function(f){
+    if (f.contentWindow === ev.source) f.style.height = Math.max(600, Number(ev.data.altura) || 0) + 'px';
+  });
+});
 
 var FN_CSS =
   ':root{--fn-in:var(--accent);--fn-out:#C46A1F;--fn-c3:#3E6FB0;--fn-c4:#8C7BC4;--fn-c5:#93A3A4;--fn-tr:#6A5BA8}' +
