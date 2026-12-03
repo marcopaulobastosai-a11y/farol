@@ -12,6 +12,8 @@
  *
  * 2. No titulo do Hoje a data e a semana passam para baixo de «Hoje», e a
  *    frente ficam as caras da familia: um clique abre a ficha da pessoa.
+ *    No computador cada cara leva o nome ao lado; no telemovel (ate 760 px)
+ *    ficam so as bolinhas com as iniciais (3 dez 2026).
  *
  * Nao toca no app.js nem nos outros modulos.
  */
@@ -42,12 +44,19 @@ var HT_CSS =
   'body.ht-hoje .topbar .sub{margin-top:2px}' +
   '#htGente{display:none;align-items:center;gap:6px;margin-left:22px;flex-wrap:wrap}' +
   'body.ht-hoje #htGente{display:flex}' +
-  '#htGente button{width:36px;height:36px;border-radius:50%;border:2px solid var(--surface,#fff);padding:0;cursor:pointer;' +
-    'display:flex;align-items:center;justify-content:center;color:#fff;font-family:var(--mono);font-size:.75rem;font-weight:600;' +
-    'overflow:hidden;box-shadow:0 0 0 1px var(--line,#ddd);transition:transform .12s}' +
-  '#htGente button:hover,#htGente button:focus-visible{transform:translateY(-2px);outline:none;box-shadow:0 0 0 2px var(--accent,#F3C27A)}' +
+  /* Computador: cara + nome numa pastilha. Telemovel: so a cara com as iniciais. */
+  '#htGente button{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 12px 0 3px;border-radius:999px;cursor:pointer;' +
+    'border:1px solid var(--line,#ddd);background:var(--surface,#fff);color:var(--ink,#1d2433);font:inherit;font-size:.8125rem;font-weight:500;' +
+    'white-space:nowrap;transition:transform .12s,box-shadow .12s}' +
+  '#htGente button:hover,#htGente button:focus-visible{transform:translateY(-1px);outline:none;box-shadow:0 0 0 2px var(--accent,#F3C27A)}' +
+  '#htGente .ht-cara{width:28px;height:28px;border-radius:50%;flex:none;overflow:hidden;display:flex;align-items:center;justify-content:center;' +
+    'color:#fff;font-family:var(--mono);font-size:.6875rem;font-weight:600}' +
   '#htGente img{width:100%;height:100%;object-fit:cover;display:block}' +
-  '@media (max-width:760px){#htGente{margin-left:0;margin-top:6px}#htGente button{width:30px;height:30px;font-size:.6875rem}}';
+  '@media (max-width:760px){#htGente{margin-left:0;margin-top:6px}' +
+    '#htGente button{width:30px;height:30px;padding:0;gap:0;justify-content:center;border:2px solid var(--surface,#fff);' +
+      'box-shadow:0 0 0 1px var(--line,#ddd);border-radius:50%}' +
+    '#htGente .ht-cara{width:100%;height:100%}' +
+    '#htGente .ht-nome{display:none}}';
 
 function htEstilo(){
   if (document.getElementById('htCss')) return;
@@ -94,7 +103,7 @@ function htCaras(){
     top.insertBefore(box, dir || null);
   }
   var ps = htPessoas();
-  var chave = ps.map(function(p){ return p.id + ':' + (p.tem_avatar ? (p.avatar_em || 1) : 0) + ':' + (p.color || ''); }).join('|');
+  var chave = ps.map(function(p){ return p.id + ':' + (p.name || '') + ':' + (p.tem_avatar ? (p.avatar_em || 1) : 0) + ':' + (p.color || ''); }).join('|');
   if (box.dataset.k === chave) return;
   box.dataset.k = chave;
   while (box.firstChild) box.removeChild(box.firstChild);
@@ -103,15 +112,22 @@ function htCaras(){
     b.type = 'button';
     b.title = p.name + (p.role ? ' · ' + p.role : '');
     b.setAttribute('aria-label', 'Abrir a ficha de ' + p.name);
-    b.style.background = p.color || 'var(--c1)';
+    var cara = document.createElement('span');
+    cara.className = 'ht-cara';
+    cara.style.background = p.color || 'var(--c1)';
     if (p.tem_avatar){
       var img = document.createElement('img');
       img.alt = '';
       img.src = '/api/pessoas/' + p.id + '/avatar?v=' + encodeURIComponent(p.avatar_em || '1');
-      b.appendChild(img);
+      cara.appendChild(img);
     } else {
-      b.textContent = p.initials || String(p.name || '?').slice(0, 1).toUpperCase();
+      cara.textContent = p.initials || String(p.name || '?').slice(0, 1).toUpperCase();
     }
+    var nome = document.createElement('span');
+    nome.className = 'ht-nome';
+    nome.textContent = p.name || '';
+    b.appendChild(cara);
+    b.appendChild(nome);
     b.addEventListener('click', function(){
       if (typeof fiAbrir === 'function') fiAbrir(p.id);
     });
