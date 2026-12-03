@@ -946,6 +946,8 @@ require('./presentes').instalar(app, { tarefas });
 
 // Entrada do OneDrive: o rasto da rotina que esvazia a pasta 00_Entrada.
 require('./onedrive').instalar(app, { tarefas });
+/* As tarefas agendadas do Claude: Transversal > Tarefas do Claude (3 dez 2026). */
+require('./rotinas').instalar(app);
 /* Notificacoes push (26 out 2026): src/notificacoes.js. */
 const notificacoes = require('./notificacoes');
 notificacoes.instalar(app);
