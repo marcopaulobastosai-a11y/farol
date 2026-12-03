@@ -269,7 +269,7 @@ function odCartaoAgenda(d){
   var av = el('div', 'od-aviso');
   av.textContent = d.disparo_direto
     ? 'Corre no Mac (Chrome aberto e OneDrive sincronizado). Cada ficheiro da raiz vai para a Caixa de entrada, o original passa para 00_Entrada/OK e uma cópia vai para a pasta da área.'
-    : 'O «Correr agora» fica registado e é apanhado pela próxima passagem. Para arrancar logo, falta pôr ROTINA_ENTRADA_URL e ROTINA_ENTRADA_TOKEN nas Variables do Railway (token criado na rotina, em claude.ai/code/routines → API).';
+    : 'Corre no Mac (Chrome aberto e OneDrive sincronizado) às horas marcadas. O «Correr agora» fica registado e arranca na verificação seguinte (aos 47 minutos de cada hora, das 8h às 22h).';
   c.appendChild(av);
   return c;
 }
@@ -750,7 +750,7 @@ function odDesenharPop(mostrar){
     pop.appendChild(num);
   }
   if (ex.estado === 'pedida'){
-    pop.appendChild(el('div', 'op-nota', 'Precisa do Mac ligado, do Chrome aberto e do Farol com a sessão iniciada. Sem disparo direto, o pedido é apanhado na próxima passagem (' + (((OD.d || {}).agendamento || {}).horas || []).join(', ') + ').'));
+    pop.appendChild(el('div', 'op-nota', 'Precisa do Mac ligado, do Chrome aberto e do Farol com a sessão iniciada. O pedido arranca na verificação seguinte (aos 47 minutos de cada hora, das 8h às 22h).'));
   }
   if (ex.parada){
     pop.appendChild(el('div', 'op-nota', 'Sem notícias há mais de 45 minutos: o Mac pode ter adormecido ou o Chrome fechado. Os ficheiros que faltam ficam na raiz para a próxima passagem.'));
