@@ -8,7 +8,8 @@
  * A tarefa agendada corre no Mac do Marco (Chrome), pede-lhe os codigos de
  * entrada, extrai os documentos e no fim fecha a tarefa no Farol.
  *
- * Credenciais (do Marco, so nas Variables do Railway):
+ * Credenciais (do Marco, so nas Variables do Railway; tambem ROTINA_SAFT_* e
+ * ROTINA_M365_* para as tarefas com automacao 'saft' e 'm365'):
  *   ROTINA_EXTRATOS_URL   - o URL /fire da tarefa agendada «Farol — Extratos mensais»
  *   ROTINA_EXTRATOS_TOKEN - o token dessa tarefa (sk-ant-oat01-...)
  *
@@ -28,6 +29,9 @@ const PORTAIS = {
   'extratos:openbank': 'Openbank',
   'extratos:revolut': 'Revolut',
   'extratos:t212': 'Trading 212',
+  /* 3 dez 2026: as outras duas tarefas agendadas que arrancam pelo Farol. */
+  'saft': 'SAF-T e mapa de faturação para a contabilidade (Cúpula Arejada)',
+  'm365': 'Fatura mensal da licença M365 (Cúpula Arejada)',
 };
 
 let pronto = null;
@@ -50,6 +54,8 @@ function rotina(automacao) {
   if (String(automacao || '').startsWith('extratos:')) {
     return { url: process.env.ROTINA_EXTRATOS_URL, token: process.env.ROTINA_EXTRATOS_TOKEN };
   }
+  if (automacao === 'saft') return { url: process.env.ROTINA_SAFT_URL, token: process.env.ROTINA_SAFT_TOKEN };
+  if (automacao === 'm365') return { url: process.env.ROTINA_M365_URL, token: process.env.ROTINA_M365_TOKEN };
   return { url: null, token: null };
 }
 
@@ -97,7 +103,7 @@ function instalar(app) {
       const tarefas = await all(`SELECT id, title, automacao, status, to_char(due_on,'YYYY-MM-DD') AS due_on, repeat_rule
                                    FROM tasks WHERE automacao IS NOT NULL AND origin = 'real' ORDER BY id`);
       const disparos = await all('SELECT task_id, automacao, to_char(prazo,\'YYYY-MM-DD\') AS prazo, resultado, sessao, criado FROM automacao_disparos ORDER BY id DESC LIMIT 50');
-      res.json({ portais: PORTAIS, configurado: { extratos: Boolean(process.env.ROTINA_EXTRATOS_URL && process.env.ROTINA_EXTRATOS_TOKEN) }, tarefas, disparos });
+      res.json({ portais: PORTAIS, configurado: { extratos: Boolean(process.env.ROTINA_EXTRATOS_URL && process.env.ROTINA_EXTRATOS_TOKEN), saft: Boolean(process.env.ROTINA_SAFT_URL && process.env.ROTINA_SAFT_TOKEN), m365: Boolean(process.env.ROTINA_M365_URL && process.env.ROTINA_M365_TOKEN), entrada: Boolean(process.env.ROTINA_ENTRADA_URL && process.env.ROTINA_ENTRADA_TOKEN) }, tarefas, disparos });
     } catch (e) { res.status(500).json({ error: 'Não foi possível ler as automações.' }); }
   });
   /* Liga uma tarefa a um portal (ou desliga, com automacao null). */
