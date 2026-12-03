@@ -111,6 +111,33 @@ function instalar(app) {
       res.json({ ok: true });
     } catch (e) { res.status(500).json({ error: 'Não foi possível gravar.' }); }
   });
+  /* A tarefa agendada (no Mac do Marco) corre de hora a hora e pergunta aqui
+     se ha tarefas de extratos «em curso» que ainda ninguem pegou neste prazo. */
+  app.get('/api/automacoes/pendentes', async (_req, res) => {
+    try {
+      await preparar();
+      const r = await all(`SELECT t.id, t.title, t.automacao, to_char(t.due_on,'YYYY-MM-DD') AS due_on
+          FROM tasks t
+         WHERE t.automacao IS NOT NULL AND t.origin = 'real' AND t.status = 'em_curso'
+           AND NOT EXISTS (SELECT 1 FROM automacao_disparos d WHERE d.task_id = t.id
+                            AND d.prazo IS NOT DISTINCT FROM t.due_on AND d.resultado = 'assumida')
+         ORDER BY t.due_on NULLS LAST, t.id`);
+      res.json(r.map((t) => Object.assign(t, { portal: PORTAIS[t.automacao] || t.automacao })));
+    } catch (e) { res.status(500).json({ error: 'Não foi possível ler as pendentes.' }); }
+  });
+  /* A tarefa agendada marca que pegou nesta tarefa (409 se outra ja pegou). */
+  app.post('/api/automacoes/tarefas/:id(\\d+)/assumir', async (req, res) => {
+    try {
+      await preparar();
+      const t = (await all(`SELECT id, automacao, to_char(due_on,'YYYY-MM-DD') AS due_on FROM tasks WHERE id = $1`, [req.params.id]))[0];
+      if (!t || !t.automacao) return res.status(404).json({ error: 'Tarefa sem automação.' });
+      const ja = await all(`SELECT 1 FROM automacao_disparos WHERE task_id = $1 AND prazo IS NOT DISTINCT FROM $2 AND resultado = 'assumida'`, [t.id, t.due_on]);
+      if (ja.length && !(req.body && req.body.forcar)) return res.status(409).json({ error: 'Já assumida neste prazo.' });
+      await query('INSERT INTO automacao_disparos (task_id, automacao, prazo, resultado, sessao) VALUES ($1,$2,$3,\'assumida\',$4)',
+        [t.id, t.automacao, t.due_on, (req.body && req.body.sessao) || null]);
+      res.json({ ok: true, task_id: t.id, automacao: t.automacao, portal: PORTAIS[t.automacao], due_on: t.due_on });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   app.post('/api/automacoes/tarefas/:id(\\d+)/disparar', async (req, res) => {
     try { res.json(await disparar(Number(req.params.id), { forcar: Boolean(req.body && req.body.forcar) })); }
     catch (e) { res.status(500).json({ error: e.message }); }
