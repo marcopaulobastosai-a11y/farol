@@ -119,15 +119,19 @@ function instalar(app) {
   });
   /* A tarefa agendada (no Mac do Marco) corre de hora a hora e pergunta aqui
      se ha tarefas de extratos «em curso» que ainda ninguem pegou neste prazo. */
-  app.get('/api/automacoes/pendentes', async (_req, res) => {
+  /* ?tipo=extratos (por omissao), saft ou m365: cada tarefa agendada so ve as
+     suas, para a dos extratos nunca pegar no SAF-T ou na fatura M365. */
+  app.get('/api/automacoes/pendentes', async (req, res) => {
     try {
       await preparar();
+      const tipo = /^[a-z0-9-]+$/.test(String(req.query.tipo || '')) ? String(req.query.tipo) : 'extratos';
       const r = await all(`SELECT t.id, t.title, t.automacao, to_char(t.due_on,'YYYY-MM-DD') AS due_on
           FROM tasks t
          WHERE t.automacao IS NOT NULL AND t.origin = 'real' AND t.status = 'em_curso'
+           AND (t.automacao = $1 OR t.automacao LIKE $1 || ':%')
            AND NOT EXISTS (SELECT 1 FROM automacao_disparos d WHERE d.task_id = t.id
                             AND d.prazo IS NOT DISTINCT FROM t.due_on AND d.resultado = 'assumida')
-         ORDER BY t.due_on NULLS LAST, t.id`);
+         ORDER BY t.due_on NULLS LAST, t.id`, [tipo]);
       res.json(r.map((t) => Object.assign(t, { portal: PORTAIS[t.automacao] || t.automacao })));
     } catch (e) { res.status(500).json({ error: 'Não foi possível ler as pendentes.' }); }
   });
