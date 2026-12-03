@@ -82,7 +82,7 @@ function chave(s) {
 /* ---------------- dados de base ---------------- */
 async function base() {
   const [contas, cats, ctx] = await Promise.all([
-    all('SELECT id, nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, ativo, sort, nota, identificadores, empresa_id, (mapa IS NOT NULL) AS tem_mapa FROM fin_contas ORDER BY ativo DESC, sort, nome'),
+    all('SELECT id, nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, ativo, sort, nota, identificadores, empresa_id, iban, bic, titulares, (mapa IS NOT NULL) AS tem_mapa FROM fin_contas ORDER BY ativo DESC, sort, nome'),
     all('SELECT id, grupo, nome, natureza, fixa, context_id, ativo, sort FROM fin_categorias ORDER BY sort, grupo, nome'),
     all('SELECT id, name, parent_id FROM contexts')
   ]);
@@ -1450,23 +1450,38 @@ function instalar(app) {
   });
 
   /* ---- contas ---- */
-  const CAMPOS_CONTA = ['nome', 'tipo', 'instituicao', 'context_id', 'pessoal', 'saldo_inicial', 'saldo_inicial_em', 'ativo', 'sort', 'nota', 'identificadores', 'empresa_id'];
+  const CAMPOS_CONTA = ['nome', 'tipo', 'instituicao', 'context_id', 'pessoal', 'saldo_inicial', 'saldo_inicial_em', 'ativo', 'sort', 'nota', 'identificadores', 'empresa_id', 'iban', 'bic', 'titulares'];
+  /* O IBAN guarda-se sem espacos e em maiusculas, e so se aceita se o
+     digito de controlo (mod 97) bater certo. */
+  function ibanConta(v) {
+    if (v === undefined) return undefined;
+    const ib = String(v || '').replace(/\s+/g, '').toUpperCase();
+    if (!ib) return '';
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(ib)) throw erro(400, 'Esse IBAN não está certo — confirma os algarismos.');
+    const r = (ib.slice(4) + ib.slice(0, 4)).replace(/[A-Z]/g, (ch) => String(ch.charCodeAt(0) - 55));
+    let m = 0; for (const d of r) m = (m * 10 + Number(d)) % 97;
+    if (m !== 1) throw erro(400, 'Esse IBAN não está certo — confirma os algarismos.');
+    return ib;
+  }
   app.post('/api/financas/contas', async (req, res) => {
     try {
       const b = req.body || {};
       if (!String(b.nome || '').trim()) throw erro(400, 'Falta o nome da conta.');
       const r = (await all(
-        `INSERT INTO fin_contas (nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, nota, identificadores, ativo, empresa_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        `INSERT INTO fin_contas (nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, nota, identificadores, ativo, empresa_id, iban, bic, titulares)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
         [b.nome.trim(), b.tipo || 'ordem', b.instituicao || null, b.context_id || null, b.pessoal !== false,
-          cent(b.saldo_inicial || 0), b.saldo_inicial_em || null, b.nota || null, b.identificadores || null, b.ativo !== false, b.empresa_id || null]))[0];
+          cent(b.saldo_inicial || 0), b.saldo_inicial_em || null, b.nota || null, b.identificadores || null, b.ativo !== false, b.empresa_id || null,
+          ibanConta(b.iban) || null, String(b.bic || '').trim().toUpperCase() || null, String(b.titulares || '').trim() || null]))[0];
       const lig = b.identificadores ? await ligarIdentificadores(await base()) : null;
       res.json({ id: r.id, identificados: lig });
     } catch (e) { falha(res, e, 'a conta'); }
   });
   app.patch('/api/financas/contas/:id(\\d+)', async (req, res) => {
     try {
-      const b = req.body || {}; const sets = [], vals = [];
+      const b = Object.assign({}, req.body || {}); const sets = [], vals = [];
+      if (b.iban !== undefined) b.iban = ibanConta(b.iban);
+      if (b.bic !== undefined) b.bic = String(b.bic || '').trim().toUpperCase();
       CAMPOS_CONTA.forEach((k) => { if (b[k] !== undefined) { vals.push(b[k] === '' ? null : b[k]); sets.push(k + ' = $' + vals.length); } });
       if (b.mapa === null) sets.push('mapa = NULL');
       if (sets.length) { vals.push(req.params.id); await query('UPDATE fin_contas SET ' + sets.join(', ') + ' WHERE id = $' + vals.length, vals); }

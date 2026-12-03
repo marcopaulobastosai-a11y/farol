@@ -383,3 +383,8 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
   RAISE WARNING 'fin_categorias_iniciais: %', SQLERRM;
 END $$;
+
+-- Dados da conta (3 dez 2026): IBAN, BIC/SWIFT e titulares, para pagar e receber sem ir ao banco.
+ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS iban TEXT;
+ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS bic TEXT;
+ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS titulares TEXT;

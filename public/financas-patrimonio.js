@@ -63,6 +63,24 @@ function fn_patrimonio_visao(corpo){
   });
 }
 
+/* Os dados da conta (IBAN, BIC, titulares) por baixo do nome, com um botao
+   para copiar o IBAN inteiro — e o que se manda a quem nos paga ou se cola
+   numa transferencia. */
+function fnIbanBonito(ib){ return String(ib || '').replace(/(.{4})/g, '$1 ').trim(); }
+function fnCopiarTexto(txt, msg){
+  var ok = function(){ if (typeof toast === 'function') toast(msg || 'Copiado.'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, function(){ window.prompt('Copia:', txt); });
+  else window.prompt('Copia:', txt);
+}
+function fnDadosConta(c){
+  if (!c.iban && !c.bic && !c.titulares) return null;
+  var linha = [];
+  if (c.iban) linha.push(h('span', { style: 'font-family:var(--mono, monospace);letter-spacing:.02em' }, 'IBAN ' + fnIbanBonito(c.iban)),
+    h('button', { type: 'button', class: 'btn small', style: 'margin-left:6px;padding:1px 8px', title: 'Copiar o IBAN', onclick: function(e){ e.stopPropagation(); fnCopiarTexto(c.iban, 'IBAN copiado.'); } }, 'Copiar'));
+  var extra = [c.bic ? 'BIC ' + c.bic : null, c.titulares ? 'Titulares: ' + c.titulares : null].filter(Boolean).join(' · ');
+  return h('div', { style: 'font-size:.75rem;margin-top:3px;color:var(--ink-2, inherit)' }, [h('div', null, linha), extra ? h('div', null, extra) : null]);
+}
+
 function fnTabelaContas(contas, gerir){
   var grupos = {};
   contas.forEach(function(c){ (grupos[c.tipo] = grupos[c.tipo] || []).push(c); });
@@ -73,7 +91,8 @@ function fnTabelaContas(contas, gerir){
     tb.appendChild(h('tr', { class: 'grp' }, [h('td', { colspan: gerir ? 4 : 3 }, t[1] + (t[0] === 'empresa' ? ' · fora do pessoal' : '')), h('td', { class: 'r' + (soma < 0 ? ' fn-bad' : '') }, fnEur(soma)), h('td'), gerir ? h('td') : null]));
     cs.forEach(function(c){
       tb.appendChild(h('tr', { style: c.ativo ? '' : 'opacity:.55' }, [
-        h('td', null, [h('b', { style: 'font-weight:500' }, c.nome), h('small', { style: 'display:block' }, [c.instituicao, c.pessoal ? null : 'empresa', c.ativo ? null : 'desativada'].filter(Boolean).join(' · '))]),
+        h('td', null, [h('b', { style: 'font-weight:500' }, c.nome), h('small', { style: 'display:block' }, [c.instituicao, c.pessoal ? null : 'empresa', c.ativo ? null : 'desativada'].filter(Boolean).join(' · ')),
+          gerir ? fnDadosConta(c) : null]),
         h('td', null, [h('span', { class: 'fn-pill' }, c.fonte)]),
         h('td', { style: 'font-size:.75rem' }, c.atualizado ? fnData(c.atualizado) : '—'),
         gerir ? h('td', { style: 'font-size:.75rem' }, fnCtxNome(c.context_id) || '—') : null,
@@ -156,6 +175,9 @@ function fnContaJanela(c){
   var saldo = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: 'opcional' });
   var em = h('input', { class: 'fn-in', type: 'date', value: fnHoje() });
   var idents = h('textarea', { class: 'fn-in', rows: 2, placeholder: 'ex.: PREST.55046103770' }, c ? (c.identificadores || '') : '');
+  var iban = h('input', { class: 'fn-in', value: c && c.iban ? fnIbanBonito(c.iban) : '', placeholder: 'PT50 …', autocomplete: 'off' });
+  var bic = h('input', { class: 'fn-in', value: c ? (c.bic || '') : '', placeholder: 'ex.: CCCMPTPL' });
+  var tits = h('input', { class: 'fn-in', value: c ? (c.titulares || '') : '', placeholder: 'ex.: Marco Paulo e Ana Lúcia' });
   /* De quem é o dinheiro desta conta: dela própria (a dele) ou de uma empresa.
      Numa conta da empresa, as despesas de representação ficam só registadas
      para apresentar — não há nada a receber. */
@@ -169,7 +191,7 @@ function fnContaJanela(c){
   tipo.addEventListener('change', function(){ if (tipo.value === 'empresa') pes.checked = false; });
   var bts = [{ txt: c ? 'Guardar' : 'Criar', pri: true, fn: function(){
     if (!nome.value.trim()) { fnAviso('Falta o nome.'); return false; }
-    var corpo = { nome: nome.value.trim(), tipo: tipo.value, instituicao: inst.value, context_id: area.value ? Number(area.value) : null, pessoal: pes.checked, identificadores: idents.value.trim(), empresa_id: emp.value ? Number(emp.value) : null };
+    var corpo = { nome: nome.value.trim(), tipo: tipo.value, instituicao: inst.value, context_id: area.value ? Number(area.value) : null, pessoal: pes.checked, identificadores: idents.value.trim(), empresa_id: emp.value ? Number(emp.value) : null, iban: iban.value.replace(/\s+/g, ''), bic: bic.value.trim(), titulares: tits.value.trim() };
     if (c) corpo.ativo = ativo.checked;
     var p = c ? fnApi('/api/financas/contas/' + c.id, 'PATCH', corpo).then(function(){ return c.id; }) : fnApi('/api/financas/contas', 'POST', corpo).then(function(r){ return r.id; });
     return p.then(function(id){
@@ -184,6 +206,8 @@ function fnContaJanela(c){
   fnJanela(c ? 'Conta · ' + c.nome : 'Nova conta', [
     h('div', { class: 'fn-campos' }, [fnCampo('Nome', nome), fnCampo('Tipo', tipo)]),
     h('div', { class: 'fn-campos' }, [fnCampo('Instituição', inst), fnCampo('Área', area)]),
+    fnCampo('IBAN', iban),
+    h('div', { class: 'fn-campos' }, [fnCampo('BIC / SWIFT', bic), fnCampo('Titulares', tits)]),
     h('label', { class: 'fn-check' }, [pes, 'Conta pessoal (as das empresas ficam fora do património pessoal)']),
     fnCampo('De quem é o dinheiro', emp),
     h('p', { class: 'fn-nota' }, 'Sendo de uma empresa (o cartão que ela te dá), as despesas de representação que lançares aqui ficam só registadas para apresentares — não há nada a receber, porque não saiu do teu bolso.'),
