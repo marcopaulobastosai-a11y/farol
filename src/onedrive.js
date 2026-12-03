@@ -556,7 +556,7 @@ function instalar(app, opcoes) {
       if (!d.disparada) {
         await query(`UPDATE onedrive_execucoes SET resumo = $2 WHERE id = $1`,
           [row.id, d.motivo === 'sem_token'
-            ? 'Pedido registado. Falta o disparo direto (ROTINA_ENTRADA_URL e ROTINA_ENTRADA_TOKEN no Railway): a próxima passagem apanha-o.'
+            ? 'Pedido registado: arranca na verificação seguinte (aos 47 minutos de cada hora, das 8h às 22h).'
             : 'A rotina não respondeu (' + d.motivo + '). A próxima passagem apanha o pedido.']);
       }
       res.status(201).json(Object.assign({ id: row.id }, d));
