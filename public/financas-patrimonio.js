@@ -92,7 +92,7 @@ function fnTabelaContas(contas, gerir){
     cs.forEach(function(c){
       tb.appendChild(h('tr', { style: c.ativo ? '' : 'opacity:.55' }, [
         h('td', null, [h('b', { style: 'font-weight:500' }, c.nome), h('small', { style: 'display:block' }, [c.instituicao, c.pessoal ? null : 'empresa', c.ativo ? null : 'desativada'].filter(Boolean).join(' · ')),
-          gerir ? fnDadosConta(c) : null]),
+          fnDadosConta(c)]),
         h('td', null, [h('span', { class: 'fn-pill' }, c.fonte)]),
         h('td', { style: 'font-size:.75rem' }, c.atualizado ? fnData(c.atualizado) : '—'),
         gerir ? h('td', { style: 'font-size:.75rem' }, fnCtxNome(c.context_id) || '—') : null,
@@ -115,6 +115,40 @@ function fn_patrimonio_contas(corpo){
   if (!cs.length) { corpo.appendChild(fnSemContas()); return; }
   corpo.appendChild(fnCard('Contas', String(cs.length), [fnTabelaContas(cs, true),
     h('p', { class: 'fn-nota' }, 'O saldo de uma conta com extrato vem do próprio extrato (quando traz a coluna do saldo) ou do último saldo escrito, mais os movimentos que vieram depois. Contas sem extrato — PPR, ações, dinheiro — atualizam-se com «Saldo».')]));
+}
+
+/* Finanças › Contas & IBAN: todas as contas, pessoais e das empresas, com
+   os dados para pagar e receber — IBAN (com «Copiar»), BIC e titulares. */
+function fn_financas_iban(corpo){
+  var todas = FN.base.contas.filter(function(c){ return c.tipo !== 'splitwise'; });
+  if (!todas.length) { corpo.appendChild(fnSemContas()); return; }
+  var ordem = { ordem: 1, empresa: 2, poupanca: 3, investimento: 4, cartao: 5, dinheiro: 6 };
+  todas.sort(function(a, b){ return (b.ativo ? 1 : 0) - (a.ativo ? 1 : 0) || (ordem[a.tipo] || 9) - (ordem[b.tipo] || 9) || a.nome.localeCompare(b.nome, 'pt'); });
+  var semIban = todas.filter(function(c){ return c.ativo && !c.iban && ['ordem','empresa','poupanca'].indexOf(c.tipo) >= 0; }).length;
+  corpo.appendChild(h('div', { class: 'fn-barra' }, [h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, semIban ? semIban + ' conta' + (semIban > 1 ? 's' : '') + ' à ordem ou poupança ainda sem IBAN — usa «Editar» para o juntar.' : 'Todas as contas à ordem e poupança têm IBAN.'),
+    h('span', { class: 'fn-esp' }), fnBtn('+ Conta', function(){ fnContaJanela(); }, 'primary')]));
+  var grupos = [['Pessoais', todas.filter(function(c){ return c.pessoal; })], ['Empresas', todas.filter(function(c){ return !c.pessoal; })]];
+  grupos.forEach(function(g){
+    if (!g[1].length) return;
+    var lista = h('div', { class: 'fn-lista' });
+    g[1].forEach(function(c){
+      var tipo = (FN_TIPOS.filter(function(t){ return t[0] === c.tipo; })[0] || [c.tipo, c.tipo])[1];
+      var dados = [];
+      if (c.iban) dados.push(h('div', { style: 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px' }, [
+        h('span', { style: 'font-family:var(--mono, monospace);letter-spacing:.02em' }, fnIbanBonito(c.iban)),
+        h('button', { type: 'button', class: 'btn small', style: 'padding:1px 8px', onclick: function(){ fnCopiarTexto(c.iban, 'IBAN copiado.'); } }, 'Copiar')]));
+      else if (['ordem','empresa','poupanca'].indexOf(c.tipo) >= 0) dados.push(h('div', { class: 'fn-muted', style: 'font-size:.75rem;margin-top:4px' }, 'Sem IBAN'));
+      var extra = [c.bic ? 'BIC ' + c.bic : null, c.titulares ? 'Titulares: ' + c.titulares : null].filter(Boolean).join(' · ');
+      if (extra) dados.push(h('div', { style: 'font-size:.75rem;margin-top:2px' }, extra));
+      lista.appendChild(h('div', { class: 'fn-li', style: 'align-items:flex-start;padding:10px 0' + (c.ativo ? '' : ';opacity:.55') }, [
+        h('div', { class: 'g', style: 'min-width:0' }, [h('b', { style: 'font-weight:500' }, c.nome),
+          h('small', { style: 'display:block' }, [tipo, c.instituicao, fnCtxNome(c.context_id), c.ativo ? null : 'desativada'].filter(Boolean).join(' · '))].concat(dados)),
+        h('div', { style: 'text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:6px' }, [
+          h('span', { class: 'fn-n' + (c.saldo < 0 ? ' fn-bad' : '') }, fnEur(c.saldo)),
+          fnBtn('Editar', function(){ fnContaJanela(c); }, 'small')])]));
+    });
+    corpo.appendChild(fnCard(g[0], String(g[1].length), [lista]));
+  });
 }
 
 function fn_patrimonio_bens(corpo){
