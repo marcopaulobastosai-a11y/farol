@@ -32,6 +32,9 @@ const PORTAIS = {
   /* 3 dez 2026: as outras duas tarefas agendadas que arrancam pelo Farol. */
   'saft': 'SAF-T e mapa de faturação para a contabilidade (Cúpula Arejada)',
   'm365': 'Fatura mensal da licença M365 (Cúpula Arejada)',
+  /* 4 dez 2026: tirar do CA Empresas o comprovativo de um movimento e
+     pendura-lo no pagamento (tarefa-mae), por imprimir. */
+  'comprovativo:ca-empresa': 'Comprovativo de movimento · CA Empresa (Cúpula Arejada)',
 };
 
 let pronto = null;
