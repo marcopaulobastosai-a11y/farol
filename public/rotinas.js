@@ -18,6 +18,7 @@ var RT_ESTADOS = {
   SUCCEEDED: ['Correu bem', 'ok'], FAILED: ['Falhou', 'mau'], RUNNING: ['A correr', 'corre'],
   PENDING: ['A arrancar', 'corre'], CANCELLED: ['Cancelada', 'cinza'], SKIPPED: ['Saltada', 'cinza']
 };
+var RT_PEDIDO = { pendente: 'à espera de arrancar', a_correr: 'a correr', feito: 'feito', parcial: 'feito em parte', falhou: 'falhou', cancelado: 'cancelado' };
 var RT_TAREFA_ESTADO = { aberta: 'Por iniciar', em_curso: 'Em execução', a_espera: 'À espera', concluida: 'Concluída', cancelada: 'Cancelada' };
 
 var RT_CSS = [
@@ -51,6 +52,19 @@ var RT_CSS = [
   '#view-rotinas .rt-acoes .btn,#view-rotinas .rt-acoes a.btn{font-size:.78rem;min-height:30px;padding:4px 10px;text-align:center;text-decoration:none}',
   '#view-rotinas .rt-vazio{padding:28px 16px;color:var(--muted);font-size:.88rem;text-align:center}',
   '#view-rotinas .rt-nota{padding:10px 16px;font-size:.78rem;color:var(--muted);border-top:1px solid var(--line-soft)}',
+  '.rt-dlg{border:0;border-radius:14px;padding:0;width:min(640px,94vw);max-height:86vh;box-shadow:0 20px 60px rgba(0,0,0,.25);color:var(--ink);background:var(--surface)}',
+  '.rt-dlg::backdrop{background:rgba(15,20,30,.45)}',
+  '.rt-dlg .c{padding:20px 22px;display:flex;flex-direction:column;gap:12px;max-height:86vh;box-sizing:border-box}',
+  '.rt-dlg h3{margin:0;font-size:1.1rem}',
+  '.rt-dlg p{margin:0;font-size:.84rem;color:var(--muted)}',
+  '.rt-dlg .lista{overflow:auto;border:1px solid var(--line);border-radius:10px;min-height:120px}',
+  '.rt-dlg label.it{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:start;padding:9px 12px;border-top:1px solid var(--line-soft);font-size:.84rem;cursor:pointer}',
+  '.rt-dlg label.it:first-child{border-top:0}',
+  '.rt-dlg label.it small{display:block;color:var(--muted);font-size:.74rem}',
+  '.rt-dlg label.it .v{font-family:var(--mono);font-size:.8rem;white-space:nowrap}',
+  '.rt-dlg textarea{font:inherit;font-size:.84rem;border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:54px;resize:vertical;background:var(--surface);color:var(--ink)}',
+  '.rt-dlg .bt{display:flex;justify-content:space-between;align-items:center;gap:8px}',
+  '.rt-dlg .bt span{font-size:.8rem;color:var(--muted)}',
   '@media (max-width:900px){#view-rotinas .rt-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}' +
     '#view-rotinas .rt-l{grid-template-columns:1fr;gap:6px}#view-rotinas .rt-l.cab{display:none}' +
     '#view-rotinas .rt-acoes{flex-direction:row;flex-wrap:wrap}}'
@@ -230,6 +244,13 @@ function rtLinha(r){
     fa.appendChild(bo);
     var od = RT.d.onedrive;
     if (od) fa.appendChild(el('small', null, 'Última execução: ' + (od.estado || '') + ' · ' + rtData(od.terminada_em || od.iniciada_em || od.pedida_em)));
+  } else if (r.ligacao === 'comprovativos'){
+    fa.appendChild(el('div', null, 'Comprovativos da Cúpula Arejada, a pedido'));
+    var pd = (RT.d.comprovativos || [])[0];
+    if (pd) fa.appendChild(el('small', null, 'Último pedido n.º ' + pd.id + ': ' + (RT_PEDIDO[pd.estado] || pd.estado) + ' · ' + rtData(pd.terminado_em || pd.iniciado_em || pd.pedido_em) +
+      ' · ' + ((pd.pagamentos || []).length + (pd.nota ? 1 : 0)) + ' comprovativo(s)'));
+    else fa.appendChild(el('small', null, 'Ainda sem pedidos'));
+    if (pd && pd.resultado) fa.appendChild(el('small', null, pd.resultado));
   } else {
     var ts = rtTarefasDe(r);
     if (!ts.length) fa.appendChild(el('small', null, r.ligacao ? 'Tarefa não encontrada' : '—'));
@@ -258,6 +279,24 @@ function rtLinha(r){
         .then(function(){ bc.disabled = false; });
     });
     ac.appendChild(bc);
+  } else if (r.ligacao === 'comprovativos' && !rtTerminada(r)){
+    var pa = (RT.d.comprovativos || [])[0];
+    if (pa && pa.estado === 'pendente'){
+      var bx = el('button', 'btn', 'Cancelar o pedido');
+      bx.type = 'button';
+      bx.title = 'O pedido n.º ' + pa.id + ' ainda não arrancou';
+      bx.addEventListener('click', function(){
+        bx.disabled = true;
+        apiGestao('/api/comprovativos/pedidos/' + pa.id, { method: 'DELETE' })
+          .then(function(){ toast('Pedido cancelado.'); rtCarregar(); }, function(e){ toast(e.message || 'Não foi possível.'); bx.disabled = false; });
+      });
+      ac.appendChild(bx);
+    } else if (!pa || pa.estado !== 'a_correr'){
+      var be = el('button', 'btn', 'Escolher e correr');
+      be.type = 'button';
+      be.addEventListener('click', function(){ rtEscolherComprovativos(); });
+      ac.appendChild(be);
+    }
   } else if (ts2.length === 1 && !rtTerminada(r) && ts2[0].status !== 'em_curso'){
     var bt = el('button', 'btn', 'Correr agora');
     bt.type = 'button';
@@ -277,6 +316,79 @@ function rtLinha(r){
   }
   l.appendChild(ac);
   return l;
+}
+
+/* Comprovativos da Cupula a pedido (5 dez 2026): escolher os pagamentos e
+   deixar um pedido; o despachante arranca a tarefa agendada no maximo numa
+   hora. Nao cria tarefas na lista das Tarefas. */
+function rtEur(v){
+  if (v == null || v === '') return '';
+  return Number(v).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+}
+function rtDia(iso){ return iso ? iso.split('-').reverse().join('/') : ''; }
+
+function rtEscolherComprovativos(){
+  var dlg = el('dialog', 'rt-dlg');
+  var c = el('div', 'c');
+  c.appendChild(el('h3', null, 'Comprovativos da Cúpula Arejada'));
+  c.appendChild(el('p', null, 'Escolhe os pagamentos cujo comprovativo queres que o Claude vá buscar ao CA da Cúpula. Ele arranca no máximo numa hora e pede-te a Chave Multicanal na conversa.'));
+  var lista = el('div', 'lista');
+  lista.appendChild(el('div', 'rt-vazio', 'A ler os pagamentos…'));
+  c.appendChild(lista);
+  var nota = el('textarea');
+  nota.placeholder = 'Outro comprovativo que não esteja na lista (entidade, valor, data)…';
+  c.appendChild(nota);
+  var bt = el('div', 'bt');
+  var conta = el('span', null, '0 escolhidos');
+  bt.appendChild(conta);
+  var dir = el('div');
+  var bC = el('button', 'btn', 'Cancelar'); bC.type = 'button';
+  var bP = el('button', 'btn primary', 'Pedir ao Claude'); bP.type = 'button'; bP.style.marginLeft = '6px';
+  dir.appendChild(bC); dir.appendChild(bP);
+  bt.appendChild(dir);
+  c.appendChild(bt);
+  dlg.appendChild(c);
+  document.body.appendChild(dlg);
+  var fechar = function(){ try { dlg.close(); } catch (e) {} dlg.remove(); };
+  bC.addEventListener('click', fechar);
+  dlg.addEventListener('cancel', function(ev){ ev.preventDefault(); fechar(); });
+  dlg.showModal();
+
+  var caixas = [];
+  var contar = function(){
+    var n = caixas.filter(function(x){ return x.checked; }).length;
+    conta.textContent = n + (n === 1 ? ' escolhido' : ' escolhidos') + (nota.value.trim() ? ' + outro' : '');
+  };
+  nota.addEventListener('input', contar);
+  apiGestao('/api/comprovativos/candidatos').then(function(ps){
+    clear(lista);
+    if (!ps.length){ lista.appendChild(el('div', 'rt-vazio', 'Todos os pagamentos da Cúpula têm comprovativo. Podes descrever outro em baixo.')); return; }
+    ps.forEach(function(p){
+      var lb = el('label', 'it');
+      var cb = el('input'); cb.type = 'checkbox'; cb.value = String(p.id);
+      cb.addEventListener('change', contar);
+      caixas.push(cb);
+      lb.appendChild(cb);
+      var tx = el('div');
+      tx.appendChild(el('div', null, p.title));
+      var sub = p.paid_on ? 'pago a ' + rtDia(p.paid_on) + (p.payment_method ? ' · ' + p.payment_method : '') : 'por dar por pago · prazo ' + rtDia(p.due_on);
+      if (p.payee) sub += ' · ' + p.payee;
+      tx.appendChild(el('small', null, sub + ' · n.º ' + p.id));
+      lb.appendChild(tx);
+      lb.appendChild(el('div', 'v', rtEur(p.paid_amount != null ? p.paid_amount : p.amount)));
+      lista.appendChild(lb);
+    });
+  }, function(e){ clear(lista); lista.appendChild(el('div', 'rt-vazio', e.message || 'Não foi possível ler os pagamentos.')); });
+
+  bP.addEventListener('click', function(){
+    var ids = caixas.filter(function(x){ return x.checked; }).map(function(x){ return Number(x.value); });
+    var n = nota.value.trim();
+    if (!ids.length && !n){ toast('Escolhe pelo menos um pagamento.'); return; }
+    bP.disabled = true;
+    apiGestao('/api/comprovativos/pedidos', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pagamentos: ids, nota: n }) })
+      .then(function(){ toast('Pedido registado: o Claude arranca no máximo numa hora e pede-te a Chave Multicanal.'); fechar(); rtCarregar(); },
+            function(e){ toast(e.message || 'Não foi possível pedir.'); bP.disabled = false; });
+  });
 }
 
 function rtMontar(){

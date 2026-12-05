@@ -16,6 +16,7 @@
  *   'tarefa:183'          - arranca quando essa tarefa passa a «em curso»
  *   'automacao:extratos'  - as tarefas com tasks.automacao = 'extratos:*'
  *   'onedrive'            - a Entrada do OneDrive (ecra proprio, «Correr agora»)
+ *   'comprovativos'       - comprovativos da Cupula a pedido (src/comprovativos.js)
  */
 const { query } = require('./db');
 const all = async (sql, params) => (await query(sql, params)).rows;
@@ -156,7 +157,10 @@ async function carregar() {
          FROM onedrive_execucoes ORDER BY id DESC LIMIT 1`))[0] || null;
   } catch (_e) { onedrive = null; }
 
-  return { rotinas, sync, tarefas, disparos, onedrive };
+  let comprovativos = [];
+  try { comprovativos = await require('./comprovativos').pedidos(3); } catch (_e) { comprovativos = []; }
+
+  return { rotinas, sync, tarefas, disparos, onedrive, comprovativos };
 }
 
 function falha(res, err, onde) {
@@ -183,7 +187,7 @@ function instalar(app) {
   app.patch('/api/rotinas/:id', async (req, res) => {
     const b = req.body || {};
     const lig = b.ligacao == null || b.ligacao === '' ? null : String(b.ligacao);
-    if (lig && !/^(tarefa:\d+|automacao:[a-z0-9-]+|onedrive)$/.test(lig)) return res.status(400).json({ error: 'Ligação desconhecida.' });
+    if (lig && !/^(tarefa:\d+|automacao:[a-z0-9-]+|onedrive|comprovativos)$/.test(lig)) return res.status(400).json({ error: 'Ligação desconhecida.' });
     try {
       await preparar();
       const r = await query('UPDATE claude_rotinas SET ligacao = $2 WHERE id = $1', [String(req.params.id), lig]);
