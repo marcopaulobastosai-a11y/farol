@@ -151,6 +151,18 @@ function instalar(app) {
       res.json({ ok: true, task_id: t.id, automacao: t.automacao, portal: PORTAIS[t.automacao], due_on: t.due_on });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
+  /* 5 dez 2026: tarefas manuais que se reutilizam (sem prazo, ex. os
+     comprovativos da Cupula). Quando a tarefa agendada acaba, liberta a tarefa:
+     o «assumida» passa a «feita» e a proxima vez que a tarefa for posta «em
+     curso» volta a aparecer nas pendentes. */
+  app.post('/api/automacoes/tarefas/:id(\\d+)/libertar', async (req, res) => {
+    try {
+      await preparar();
+      const r = await all(`UPDATE automacao_disparos SET resultado = 'feita'
+                            WHERE task_id = $1 AND resultado = 'assumida' RETURNING id`, [req.params.id]);
+      res.json({ ok: true, libertadas: r.length });
+    } catch (e) { res.status(500).json({ error: e.message }); }
+  });
   app.post('/api/automacoes/tarefas/:id(\\d+)/disparar', async (req, res) => {
     try { res.json(await disparar(Number(req.params.id), { forcar: Boolean(req.body && req.body.forcar) })); }
     catch (e) { res.status(500).json({ error: e.message }); }
