@@ -36,9 +36,15 @@ async function gravarSetting(k, v) {
 }
 
 /* ---------------- Splitwise ---------------- */
-let A_CORRER = null;
+let A_CORRER = null, DE_NOVO = null;
 async function sincronizar(opcoes) {
-  if (A_CORRER) return A_CORRER;
+  /* Ja esta a ler: o que mudou entretanto (uma despesa acabada de lancar)
+     pode ter ficado de fora, por isso le-se outra vez a seguir - uma so vez,
+     para todos os que pediram enquanto lia. */
+  if (A_CORRER) {
+    if (!DE_NOVO) DE_NOVO = A_CORRER.catch(() => {}).then(() => { DE_NOVO = null; return sincronizar(opcoes); });
+    return DE_NOVO;
+  }
   A_CORRER = (async () => {
     if (!splitwise.pedir || !(await splitwise.ativo())) return { ok: false, motivo: 'O Splitwise não está ligado.' };
     const tudo = opcoes && opcoes.tudo;
@@ -160,8 +166,8 @@ async function sincronizar(opcoes) {
       Promise.resolve(module.exports.depoisDaMinhaParte(novas)).catch((e) => console.error('[farol] contas correntes (categorizar):', e.message));
     }
     return { ok: true, lidas, minhas: novas.length };
-  })();
-  try { return await A_CORRER; } finally { A_CORRER = null; }
+  })().finally(() => { A_CORRER = null; });
+  return A_CORRER;
 }
 
 /* ---------------- a minha parte do que outros pagaram ----------------
@@ -340,6 +346,7 @@ async function saldoTotalEm(dataIso) {
 /* ---------------- rotas ---------------- */
 function instalar(app, falha) {
   instalarContas(app, falha);
+  instalarSplitwise(app, falha);
   app.get('/api/financas/cc', async (req, res) => {
     try { res.json(await resumo()); } catch (e) { falha(res, e, 'cc'); }
   });
@@ -383,16 +390,18 @@ function instalar(app, falha) {
     } catch (e) { falha(res, e, 'cc pessoa'); }
   });
 
+  /* Lancar a mao (o que nao passou pelo banco) ou acertar: vai para o grupo
+     do Splitwise, como despesa (ou pagamento, num acerto). O saldo e o de la. */
   app.post('/api/financas/cc/:id(\\d+)/mov', async (req, res) => {
     try {
       const b = req.body || {};
       const valor = cent(String(b.valor).replace(',', '.'));
       if (!valor) return res.status(400).json({ error: 'Falta o valor.' });
-      const r = (await all(
-        `INSERT INTO fin_cc_mov (pessoa_id, data, descricao, valor, origem, conta_id)
-         VALUES ($1, COALESCE($2::date, CURRENT_DATE), $3, $4, 'tu', $5) RETURNING id`,
-        [req.params.id, b.data || null, String(b.descricao || 'Acerto').trim(), valor, b.conta_id ? Number(b.conta_id) : await contaDireta(Number(req.params.id))]))[0];
-      res.json({ id: r.id });
+      const pid = Number(req.params.id);
+      const g = (b.conta_id && await grupoDaConta(b.conta_id, pid)) || await garantirGrupo(pid);
+      const id = await lancarNoSplitwise(pid, g, { valor, data: b.data, descricao: String(b.descricao || 'Acerto').trim(), pagamento: Boolean(b.pagamento) });
+      await sincronizar().catch((e) => console.error('[farol] contas partilhadas (depois de lancar):', e.message));
+      res.json({ ok: true, splitwise: id });
     } catch (e) { falha(res, e, 'cc lancamento'); }
   });
 
@@ -432,61 +441,58 @@ function instalar(app, falha) {
    esta no Splitwise (o Splitwise nao sabe destas contas). */
 async function ligarMovimento(movimentoId, pessoaId, opcoes) {
   const o = opcoes || {};
+  const antes = (await all('SELECT pessoa_id, sw_pagamento_id::text AS sw, sw_criado FROM fin_cc_mov WHERE movimento_id = $1', [movimentoId]))[0];
+  /* O pagamento que o Farol tinha posto no Splitwise sai de la quando o
+     movimento se desliga ou passa para outra pessoa. */
+  if (antes && antes.sw && antes.sw_criado && (!pessoaId || Number(antes.pessoa_id) !== Number(pessoaId)) && splitwise.pedir) {
+    try { await splitwise.pedir('/delete_expense/' + antes.sw, { metodo: 'POST' }); } catch (e) { console.error('[farol] splitwise apagar pagamento:', e.message); }
+  }
   if (!pessoaId) {
-    /* Desligar: o pagamento que o Farol tinha posto no Splitwise sai de la. */
-    const v = (await all('SELECT sw_pagamento_id::text AS sw, sw_criado FROM fin_cc_mov WHERE movimento_id = $1', [movimentoId]))[0];
-    if (v && v.sw && v.sw_criado && splitwise.pedir) {
-      try { await splitwise.pedir('/delete_expense/' + v.sw, { metodo: 'POST' }); } catch (e) { console.error('[farol] splitwise apagar pagamento:', e.message); }
-    }
     await query('DELETE FROM fin_cc_mov WHERE movimento_id = $1', [movimentoId]);
-    return;
+    return null;
   }
-  const m = (await all('SELECT id, data, descricao, valor FROM fin_movimentos WHERE id = $1', [movimentoId]))[0];
-  if (!m) return;
-  let origem = 'banco';
-  if (o.origem) origem = o.origem;
-  else if (Number(m.valor) > 0) {
-    const ab = (await all(
-      `SELECT COALESCE(SUM(valor), 0) AS s FROM fin_cc_mov
-        WHERE pessoa_id = $1 AND NOT apagado AND origem IN ('partilha', 'reembolso') AND movimento_id IS DISTINCT FROM $2`,
-      [pessoaId, movimentoId]))[0];
-    if (Number(ab.s) > 0.005) origem = 'reembolso';
-  }
+  const m = (await all("SELECT id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor FROM fin_movimentos WHERE id = $1", [movimentoId]))[0];
+  if (!m) return null;
+  /* Ja nao ha contas so no Farol: o acerto fica no grupo do Splitwise da
+     pessoa (o escolhido, ou o dela, que se cria se faltar) e vai para la
+     como pagamento. Se o Splitwise falhar, nao fica nada a meio. */
+  const g = (o.conta_id && await grupoDaConta(o.conta_id, pessoaId)) || await garantirGrupo(pessoaId);
+  const mesma = antes && Number(antes.pessoa_id) === Number(pessoaId) && antes.sw;
   await query(
     `INSERT INTO fin_cc_mov (pessoa_id, data, descricao, valor, origem, movimento_id, conta_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     VALUES ($1, $2, $3, $4, 'banco', $5, $6)
      ON CONFLICT (movimento_id) WHERE movimento_id IS NOT NULL
      DO UPDATE SET pessoa_id = EXCLUDED.pessoa_id, data = EXCLUDED.data, descricao = EXCLUDED.descricao,
-       valor = EXCLUDED.valor, origem = EXCLUDED.origem, conta_id = EXCLUDED.conta_id`,
-    [pessoaId, m.data, m.descricao, cent(-Number(m.valor)), origem, m.id, o.conta_id || null]);
+       valor = EXCLUDED.valor, origem = 'banco', conta_id = EXCLUDED.conta_id, apagado = FALSE,
+       sw_pagamento_id = CASE WHEN fin_cc_mov.pessoa_id = EXCLUDED.pessoa_id THEN fin_cc_mov.sw_pagamento_id END,
+       sw_criado = CASE WHEN fin_cc_mov.pessoa_id = EXCLUDED.pessoa_id THEN fin_cc_mov.sw_criado ELSE FALSE END`,
+    [pessoaId, m.data, m.descricao, cent(-Number(m.valor)), m.id, g.conta_id]);
+  if (mesma) return { existente: Number(antes.sw) };
+  const p = (await all('SELECT id, nome, splitwise_id::text AS splitwise_id FROM fin_cc_pessoas WHERE id = $1', [pessoaId]))[0];
+  try {
+    const r = await pagamentoSplitwise(m, p, g.grupo);
+    if (r && r.erro) throw erro(502, r.erro);
+    return r;
+  } catch (e) {
+    await query('DELETE FROM fin_cc_mov WHERE movimento_id = $1', [m.id]);
+    throw e;
+  }
 }
 
 /* Um acerto de contas (alguem paga-me o que devia) ou um emprestimo que
-   devolvo (alguem pagou por mim): o movimento do banco liga-se a pessoa, na
-   conta corrente escolhida. Numa conta do Splitwise pode ir tambem para la,
-   como pagamento - mas primeiro ve-se se ja la esta. */
+   devolvo (alguem pagou por mim): o movimento do banco liga-se a pessoa, no
+   grupo do Splitwise escolhido (ou no dela), e vai para la como pagamento -
+   mas primeiro ve-se se ja la esta. */
 async function registarAcerto(movimentoId, b) {
   const m = (await all("SELECT id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor FROM fin_movimentos WHERE id = $1", [movimentoId]))[0];
   if (!m) throw erro(404, 'Movimento não encontrado.');
   const pessoaId = b.pessoa_id ? Number(b.pessoa_id) : await resolverPessoa(String(b.nome || '').trim().slice(0, 120) || pagador(m.descricao) || 'Sem nome');
-  const p = (await all('SELECT id, nome, splitwise_id::text AS splitwise_id FROM fin_cc_pessoas WHERE id = $1', [pessoaId]))[0];
+  const p = (await all('SELECT id, nome FROM fin_cc_pessoas WHERE id = $1', [pessoaId]))[0];
   if (!p) throw erro(404, 'Pessoa não encontrada.');
-  let contaId = b.conta_id ? Number(b.conta_id) : null;
-  const sw = Boolean(b.splitwise);
-  if (contaId) {
-    const ok = (await all('SELECT 1 FROM fin_cc_membros WHERE conta_id = $1 AND pessoa_id = $2', [contaId, pessoaId]))[0];
-    if (!ok) throw erro(400, p.nome + ' não está nessa conta corrente.');
-  } else contaId = await contaDireta(pessoaId);
-  const c = (await all('SELECT id, nome, COALESCE(splitwise_grupo_id, 0)::text AS grupo FROM fin_cc_contas WHERE id = $1', [contaId]))[0];
-  if (sw && !p.splitwise_id) throw erro(400, p.nome + ' não está no Splitwise.');
-  /* No Farol, conta sempre (reembolso); no Splitwise, quem conta e o pagamento de la. */
-  await ligarMovimento(m.id, pessoaId, { conta_id: contaId, origem: sw ? 'banco' : 'reembolso' });
-  const out = { pessoa: p.nome, conta: c ? c.nome : '', splitwise: null };
-  if (sw) {
-    try { out.splitwise = await pagamentoSplitwise(m, p, Number(c.grupo)); }
-    catch (e) { out.splitwise = { erro: e.message }; }
-  }
-  return out;
+  if (b.conta_id && !(await grupoDaConta(b.conta_id, pessoaId))) throw erro(400, p.nome + ' não está nesse grupo do Splitwise.');
+  const r = await ligarMovimento(m.id, pessoaId, { conta_id: b.conta_id });
+  const c = (await all('SELECT c.nome FROM fin_cc_contas c JOIN fin_cc_mov x ON x.conta_id = c.id WHERE x.movimento_id = $1', [m.id]))[0];
+  return { pessoa: p.nome, conta: c ? c.nome : '', splitwise: r };
 }
 
 /* O pagamento no Splitwise: quem pagou a quem, o valor, a data. Se ja la
@@ -583,7 +589,10 @@ async function dividir(movimentoId, b) {
   } finally { cli.release(); }
   await garantirCabecalhos();
   await organizarContas();
-  return { minha, outros: soma, pessoas: Object.keys(porPessoa).length };
+  /* A parte de cada um vai para o grupo dele no Splitwise. */
+  const pt = (await all('SELECT partilha_id FROM fin_mov_partes WHERE movimento_id = $1 AND partilha_id IS NOT NULL LIMIT 1', [m.id]))[0];
+  const sw = pt ? await levarPartilhaAoSplitwise(pt.partilha_id) : null;
+  return { minha, outros: soma, pessoas: Object.keys(porPessoa).length, splitwise: sw };
 }
 
 /* A pessoa da conta corrente com este nome: o mesmo nome, ou um nome que
@@ -713,20 +722,25 @@ async function sugerirDivisoes(creditos) {
 /* Quem deve dinheiro fora do Splitwise, e as partes que lhe cabem: le-se uma
    vez por pedido e serve para todas as entradas. */
 async function abertos() {
+  /* Quem esta no Splitwise deve o saldo de la (mais o que ainda estiver so
+     no Farol, de antes); quem nao esta, o do Farol. */
   const ps = await all(
-    `SELECT p.id, p.nome,
+    `SELECT p.id, p.nome, (p.splitwise_id IS NOT NULL) AS sw, COALESCE(p.saldo_splitwise, 0) AS saldo_sw,
             COALESCE(SUM(m.valor) FILTER (WHERE m.origem IN ('partilha', 'reembolso', 'tu')
-                                           OR (m.origem = 'banco' AND p.splitwise_id IS NULL)), 0) AS aberto
-       FROM fin_cc_pessoas p JOIN fin_cc_mov m ON m.pessoa_id = p.id AND NOT m.apagado
+                                           OR (m.origem = 'banco' AND p.splitwise_id IS NULL)), 0) AS fora
+       FROM fin_cc_pessoas p LEFT JOIN fin_cc_mov m ON m.pessoa_id = p.id AND NOT m.apagado
       WHERE p.ativo GROUP BY p.id`);
   const partes = await all(
-    `SELECT pessoa_id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor FROM fin_cc_mov
-      WHERE origem = 'partilha' AND NOT apagado AND data >= CURRENT_DATE - 400`);
-  return ps.filter((p) => Number(p.aberto) > 0.005).map((p) => ({
-    id: p.id, nome: p.nome, aberto: cent(p.aberto),
-    nomes: norm(p.nome).split(' ').filter((t) => t.length >= 3 && !NAO_NOMES.has(t)),
-    partes: partes.filter((x) => x.pessoa_id === p.id).map((x) => ({ data: x.data, descricao: x.descricao, valor: cent(x.valor) }))
-  }));
+    `SELECT pt.pessoa_id, to_char(mv.data,'YYYY-MM-DD') AS data, COALESCE(f.descricao, mv.descricao) AS descricao, -SUM(pt.valor) AS valor
+       FROM fin_mov_partes pt JOIN fin_movimentos mv ON mv.id = pt.movimento_id LEFT JOIN fin_partilhas f ON f.id = pt.partilha_id
+      WHERE pt.pessoa_id IS NOT NULL AND mv.data >= CURRENT_DATE - 400
+      GROUP BY pt.pessoa_id, mv.id, mv.data, f.descricao, mv.descricao`);
+  return ps.map((p) => Object.assign(p, { aberto: cent(p.sw ? Number(p.saldo_sw) + Number(p.fora) : Number(p.fora)) }))
+    .filter((p) => p.aberto > 0.005).map((p) => ({
+      id: p.id, nome: p.nome, aberto: p.aberto,
+      nomes: norm(p.nome).split(' ').filter((t) => t.length >= 3 && !NAO_NOMES.has(t)),
+      partes: partes.filter((x) => x.pessoa_id === p.id).map((x) => ({ data: x.data, descricao: x.descricao, valor: cent(x.valor) }))
+    }));
 }
 
 function somaDias(iso, n) {
@@ -742,10 +756,12 @@ async function contasEmAberto() {
   const ab = {};
   (await abertos()).forEach((p) => { ab[p.id] = p.aberto; });
   const linhas = await all(
-    `SELECT pt.movimento_id, c.pessoa_id, p.nome, to_char(m.data,'YYYY-MM-DD') AS data, c.descricao, c.valor, c.total
-       FROM fin_cc_mov c JOIN fin_mov_partes pt ON pt.id = c.parte_id
-       JOIN fin_movimentos m ON m.id = pt.movimento_id JOIN fin_cc_pessoas p ON p.id = c.pessoa_id
-      WHERE c.origem = 'partilha' AND NOT c.apagado AND m.data >= CURRENT_DATE - 400
+    `SELECT pt.movimento_id, pt.pessoa_id, p.nome, to_char(m.data,'YYYY-MM-DD') AS data, COALESCE(f.descricao, m.descricao) AS descricao,
+            -SUM(pt.valor) AS valor, COALESCE(f.total, -m.valor) AS total
+       FROM fin_mov_partes pt JOIN fin_movimentos m ON m.id = pt.movimento_id
+       JOIN fin_cc_pessoas p ON p.id = pt.pessoa_id LEFT JOIN fin_partilhas f ON f.id = pt.partilha_id
+      WHERE pt.pessoa_id IS NOT NULL AND m.data >= CURRENT_DATE - 400
+      GROUP BY pt.movimento_id, pt.pessoa_id, p.nome, m.data, f.descricao, m.descricao, f.total, m.valor
       ORDER BY m.data DESC, pt.movimento_id, p.nome`);
   const porMov = new Map();
   linhas.forEach((l) => {
@@ -768,14 +784,14 @@ async function novaComEntrada(movimentoId, b) {
   if (!nome) throw erro(400, 'Falta o nome.');
   const tipo = b && b.tipo === 'adiantou' ? 'adiantou' : 'parte';
   const pessoaId = await resolverPessoa(nome);
+  /* Tudo no grupo do Splitwise da pessoa: a parte dela (uma despesa paga
+     pelo Marco) e a entrada (um pagamento dela). */
+  const g = await garantirGrupo(pessoaId);
   if (tipo === 'parte') {
     const desc = String((b && b.descricao) || '').trim().slice(0, 200) || ('Parte de uma conta · ' + m.descricao);
-    await query(`INSERT INTO fin_cc_mov (pessoa_id, data, descricao, valor, origem) VALUES ($1, $2, $3, $4, 'tu')`, [pessoaId, m.data, desc, cent(m.valor)]);
+    await lancarNoSplitwise(pessoaId, g, { valor: cent(m.valor), data: m.data, descricao: desc });
   }
-  await ligarMovimento(m.id, pessoaId);
-  /* A parte lancada e o acerto dela contam os dois, tambem para quem esta no
-     Splitwise (o Splitwise nunca os viu). */
-  if (tipo === 'parte') await query(`UPDATE fin_cc_mov SET origem = 'reembolso' WHERE movimento_id = $1`, [m.id]);
+  await ligarMovimento(m.id, pessoaId, { conta_id: g.conta_id });
   return { pessoa_id: pessoaId, nome, tipo };
 }
 
@@ -960,40 +976,19 @@ async function guardarPartilha(b) {
     entradas = { eu: b.entrada_eu == null ? null : b.entrada_eu, p: {} };
     linhas.forEach((l) => { if (l.entrada != null) entradas.p[l.pessoa_id] = l.entrada; });
   }
-  /* A conta corrente de cada linha: a escolhida (tem de ser uma onde a
-     pessoa esta), ou a direta. */
-  const membros = await all('SELECT conta_id, pessoa_id FROM fin_cc_membros WHERE pessoa_id = ANY($1::int[])', [linhas.map((l) => l.pessoa_id)]);
+  /* Tudo vai para o Splitwise: cada linha fica no grupo escolhido (onde a
+     pessoa esta) ou no grupo dela, que se cria se ainda nao existir. Nao ha
+     linhas so no Farol. */
   for (const l of linhas) {
-    if (l.conta_id && !membros.some((x) => x.conta_id === l.conta_id && x.pessoa_id === l.pessoa_id)) {
-      const c = (await all('SELECT splitwise_grupo_id, pessoa_direta_id FROM fin_cc_contas WHERE id = $1', [l.conta_id]))[0];
-      if (!c) throw erro(404, 'Essa conta corrente já não existe.');
-      if (c.splitwise_grupo_id || c.pessoa_direta_id) throw erro(400, 'Essa pessoa não está nessa conta corrente.');
-      await query('INSERT INTO fin_cc_membros (conta_id, pessoa_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [l.conta_id, l.pessoa_id]);
-    }
-    if (!l.conta_id) l.conta_id = await contaDireta(l.pessoa_id);
+    const g = (l.conta_id && await grupoDaConta(l.conta_id, l.pessoa_id, true)) || await garantirGrupo(l.pessoa_id);
+    l.conta_id = g.conta_id;
+    l.splitwise = true;
   }
   /* A mesma pessoa na mesma conta e uma linha so. */
   const junta = {};
-  linhas.forEach((l) => { const k = l.pessoa_id + ':' + l.conta_id + ':' + l.splitwise; if (junta[k]) junta[k].valor = cent(junta[k].valor + l.valor); else junta[k] = Object.assign({}, l); });
+  linhas.forEach((l) => { const k = l.pessoa_id + ':' + l.conta_id; if (junta[k]) junta[k].valor = cent(junta[k].valor + l.valor); else junta[k] = Object.assign({}, l); });
   linhas = Object.values(junta);
-  const contas = await all(
-    `SELECT c.id, c.splitwise_grupo_id::text AS grupo, c.pessoa_direta_id, p.splitwise_id::text AS direta_sw
-       FROM fin_cc_contas c LEFT JOIN fin_cc_pessoas p ON p.id = c.pessoa_direta_id WHERE c.id = ANY($1::int[])`, [linhas.map((l) => l.conta_id)]);
-  const contaSw = (cid) => { const c = contas.find((x) => x.id === cid); return Boolean(c && (c.grupo || c.direta_sw)); };
-  /* So vai para o Splitwise a linha que o pede (numa conta do Splitwise); a
-     que fica so no Farol, se estava num grupo, passa para a conta direta. */
-  for (const l of linhas) {
-    if (l.splitwise && !contaSw(l.conta_id)) throw erro(400, 'Essa conta corrente não é do Splitwise.');
-    const c = contas.find((x) => x.id === l.conta_id);
-    if (!l.splitwise && c && c.grupo) l.conta_id = await contaDireta(l.pessoa_id);
-  }
   const daSw = (l) => l.splitwise;
-  const pessoasSw = await all('SELECT id, nome, splitwise_id::text AS splitwise_id FROM fin_cc_pessoas WHERE id = ANY($1::int[])', [linhas.map((l) => l.pessoa_id)]);
-  for (const l of linhas) {
-    if (daSw(l) && !(pessoasSw.find((p) => p.id === l.pessoa_id) || {}).splitwise_id) {
-      throw erro(400, (pessoasSw.find((p) => p.id === l.pessoa_id) || {}).nome + ' não está no Splitwise: escolhe outra conta corrente.');
-    }
-  }
   const descricao = String(b.descricao || '').trim().slice(0, 200) || (debs.length === 1 ? debs[0].descricao : debs.length + ' pagamentos');
   const acertos = (await all("SELECT id FROM fin_categorias WHERE natureza = 'transferencia' AND nome ILIKE '%acerto%' ORDER BY id LIMIT 1"))[0];
   const categoria = minha > 0.005 ? (b.categoria_id ? Number(b.categoria_id) : null) : (acertos ? acertos.id : null);
@@ -1321,6 +1316,10 @@ async function juntarPessoas(deId, paraId) {
         [para.id, x.splitwise_id, x.saldo_splitwise, x.por_grupo == null ? null : JSON.stringify(x.por_grupo), x.lido_em]);
     }
     if (!para.person_id && de.person_id) await cli.query('UPDATE fin_cc_pessoas SET person_id = $1 WHERE id = $2', [de.person_id, para.id]);
+    /* Uma empresa continua empresa, com as despesas de representacao e o cartao dela. */
+    await cli.query("UPDATE fin_cc_pessoas SET tipo = 'empresa' WHERE id = $1 AND (SELECT tipo FROM fin_cc_pessoas WHERE id = $2) = 'empresa'", [para.id, de.id]);
+    await cli.query('UPDATE fin_movimentos SET repres_empresa_id = $1 WHERE repres_empresa_id = $2', [para.id, de.id]);
+    await cli.query('UPDATE fin_contas SET empresa_id = $1 WHERE empresa_id = $2', [para.id, de.id]);
     await cli.query('DELETE FROM fin_cc_pessoas WHERE id = $1', [de.id]);
     await cli.query('COMMIT');
   } catch (e) {
@@ -1548,6 +1547,253 @@ function instalarContas(app, falha) {
   });
 }
 
+
+/* ======================= tudo no Splitwise ======================= */
+/* Nao ha contas so no Farol: cada pessoa ou empresa com quem ha dinheiro
+   partilhado tem um grupo no Splitwise, e tudo (contas partilhadas,
+   lancamentos a mao, acertos, despesas de representacao) vai para la. Quem
+   nao esta no Splitwise entra no grupo com um email do proprio Marco com
+   «+» (SPLITWISE_EMAIL_MEMBROS no Railway), para os convites so lhe
+   chegarem a ele. */
+function emailPara(nome) {
+  const base = String(process.env.SPLITWISE_EMAIL_MEMBROS || '').trim();
+  const i = base.indexOf('@');
+  if (i < 1) throw erro(409, 'Falta dizer que email usar para quem não está no Splitwise (variável SPLITWISE_EMAIL_MEMBROS no Railway).');
+  const slug = norm(nome).replace(/ /g, '').slice(0, 30) || 'membro';
+  return base.slice(0, i).split('+')[0] + '+' + slug + base.slice(i);
+}
+let EU_SW = null;
+async function euSw() {
+  if (!EU_SW) EU_SW = Number((await splitwise.quemSou()).id);
+  return EU_SW;
+}
+
+/* A conta de um grupo do Splitwise onde a pessoa esta (ou null). Com
+   `direta`, vale tambem a conta sem grupo de quem esta no Splitwise (as
+   linhas antigas que la ficaram). */
+async function grupoDaConta(contaId, pessoaId, direta) {
+  if (!contaId) return null;
+  const c = (await all(
+    `SELECT c.id, COALESCE(c.splitwise_grupo_id, 0)::text AS grupo, dp.splitwise_id::text AS direta_sw
+       FROM fin_cc_contas c JOIN fin_cc_membros mb ON mb.conta_id = c.id AND mb.pessoa_id = $2
+       LEFT JOIN fin_cc_pessoas dp ON dp.id = c.pessoa_direta_id
+      WHERE c.id = $1`, [Number(contaId), Number(pessoaId)]))[0];
+  if (!c) return null;
+  if (Number(c.grupo)) return { conta_id: c.id, grupo: Number(c.grupo) };
+  if (direta && c.direta_sw) return { conta_id: c.id, grupo: 0 };
+  return null;
+}
+
+/* Os grupos do Splitwise em que a pessoa esta, o mais pequeno primeiro. */
+async function gruposDe(pessoaId) {
+  return (await all(
+    `SELECT c.id AS conta_id, c.splitwise_grupo_id::text AS grupo, c.nome,
+            (SELECT COUNT(*) FROM fin_cc_membros x WHERE x.conta_id = c.id)::int AS n
+       FROM fin_cc_contas c JOIN fin_cc_membros mb ON mb.conta_id = c.id
+      WHERE mb.pessoa_id = $1 AND c.splitwise_grupo_id IS NOT NULL
+      ORDER BY 4, c.id`, [Number(pessoaId)])).map((g) => Object.assign(g, { grupo: Number(g.grupo) }));
+}
+
+/* O grupo proprio da pessoa (so ela e o Marco); cria-se no Splitwise se
+   ainda nao existir. Quem ainda nao esta no Splitwise passa a estar. */
+async function garantirGrupo(pessoaId) {
+  const ja = (await gruposDe(pessoaId)).find((g) => g.n === 1);
+  if (ja) return ja;
+  if (!(await splitwise.ativo().catch(() => false))) throw erro(409, 'O Splitwise não está ligado: as contas partilhadas vivem lá.');
+  const p = (await all('SELECT id, nome, splitwise_id::text AS splitwise_id FROM fin_cc_pessoas WHERE id = $1', [Number(pessoaId)]))[0];
+  if (!p) throw erro(404, 'Pessoa não encontrada.');
+  const eu = await euSw();
+  const g = await splitwise.criarGrupo(p.nome, p.splitwise_id ? { user_id: p.splitwise_id } : { nome: p.nome, email: emailPara(p.nome) });
+  const outro = g.membros.find((m) => m.id !== eu);
+  if (!outro) throw erro(502, 'O grupo «' + g.nome + '» foi criado no Splitwise, mas sem ' + p.nome + '.');
+  if (!p.splitwise_id) {
+    /* O email ja era de alguem que o Farol conhecia do Splitwise: e a mesma. */
+    const dono = (await all('SELECT id FROM fin_cc_pessoas WHERE splitwise_id = $1', [outro.id]))[0];
+    if (dono && dono.id !== p.id) await juntarPessoas(dono.id, p.id);
+    else await query('UPDATE fin_cc_pessoas SET splitwise_id = $2, saldo_splitwise = COALESCE(saldo_splitwise, 0), lido_em = now() WHERE id = $1', [p.id, outro.id]);
+  }
+  const c = (await all(
+    `INSERT INTO fin_cc_contas (nome, splitwise_grupo_id) VALUES ($1, $2)
+     ON CONFLICT (splitwise_grupo_id) DO UPDATE SET nome = EXCLUDED.nome RETURNING id`, [g.nome || p.nome, g.id]))[0];
+  await query('INSERT INTO fin_cc_membros (conta_id, pessoa_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [c.id, p.id]);
+  return { conta_id: c.id, grupo: g.id, nome: g.nome, n: 1, novo: true };
+}
+
+/* Uma despesa (ou um pagamento) so entre o Marco e a pessoa, no grupo.
+   valor do lado do Marco: positivo, a pessoa fica a dever-lhe (pagou ele);
+   negativo, fica ele a dever (pagou ela). */
+async function lancarNoSplitwise(pessoaId, g, d) {
+  const p = (await all('SELECT nome, splitwise_id::text AS splitwise_id FROM fin_cc_pessoas WHERE id = $1', [Number(pessoaId)]))[0];
+  if (!p || !p.splitwise_id) throw erro(409, 'Essa pessoa ainda não está no Splitwise.');
+  const v = cent(Math.abs(Number(d.valor)));
+  if (!(v > 0)) throw erro(400, 'Falta o valor.');
+  const eu = await euSw(), ele = Number(p.splitwise_id);
+  const paga = Number(d.valor) > 0 ? eu : ele, outro = paga === eu ? ele : eu;
+  const corpo = {
+    cost: v.toFixed(2), description: String(d.descricao || (d.pagamento ? 'Pagamento' : 'Despesa')).slice(0, 120),
+    date: String(d.data || new Date().toISOString()).slice(0, 10) + 'T12:00:00Z', currency_code: 'EUR', group_id: Number(g.grupo) || 0,
+    payment: Boolean(d.pagamento), details: d.detalhe || 'Lançado pelo Farol',
+    users__0__user_id: paga, users__0__paid_share: v.toFixed(2), users__0__owed_share: '0.00',
+    users__1__user_id: outro, users__1__paid_share: '0.00', users__1__owed_share: v.toFixed(2)
+  };
+  const r = await splitwise.pedir('/create_expense', { metodo: 'POST', corpo });
+  const feita = (r && r.expenses && r.expenses[0]) || null;
+  if (!feita) throw erro(502, 'O Splitwise não devolveu a despesa criada.');
+  return Number(feita.id);
+}
+
+/* As linhas de uma conta partilhada que ainda estavam so no Farol passam
+   para o grupo de cada pessoa, e a conta vai ao Splitwise. */
+async function levarPartilhaAoSplitwise(pid) {
+  const ls = await all('SELECT id, pessoa_id FROM fin_mov_partes WHERE partilha_id = $1 AND pessoa_id IS NOT NULL AND NOT sw', [pid]);
+  const pessoas = [...new Set(ls.map((l) => l.pessoa_id))];
+  for (const pe of pessoas) {
+    const g = await garantirGrupo(pe);
+    const ids = ls.filter((l) => l.pessoa_id === pe).map((l) => l.id);
+    await query('UPDATE fin_mov_partes SET sw = TRUE, cc_conta_id = $2 WHERE id = ANY($1::int[])', [ids, g.conta_id]);
+    await query('DELETE FROM fin_cc_mov WHERE parte_id = ANY($1::int[])', [ids]);
+  }
+  return partilhaNoSplitwise(pid);
+}
+
+/* O que ainda vive so no Farol, por pessoa: o que se passa para o Splitwise. */
+const SO_FAROL = `NOT m.apagado AND (m.origem IN ('tu', 'partilha', 'reembolso')
+                   OR (m.origem = 'banco' AND p.splitwise_id IS NULL AND m.sw_pagamento_id IS NULL))`;
+async function foraDoSplitwise() {
+  const ps = await all(
+    `SELECT p.id, p.nome, p.tipo, (p.splitwise_id IS NOT NULL) AS sw, p.ativo,
+            COUNT(m.id) FILTER (WHERE ${SO_FAROL})::int AS n,
+            COALESCE(SUM(m.valor) FILTER (WHERE ${SO_FAROL}), 0) AS saldo,
+            COUNT(DISTINCT pt.partilha_id) FILTER (WHERE ${SO_FAROL} AND m.origem = 'partilha')::int AS partilhas,
+            to_char(MIN(m.data) FILTER (WHERE ${SO_FAROL}), 'YYYY-MM-DD') AS desde,
+            EXISTS (SELECT 1 FROM fin_cc_membros mb JOIN fin_cc_contas c ON c.id = mb.conta_id
+                     WHERE mb.pessoa_id = p.id AND c.splitwise_grupo_id IS NOT NULL) AS tem_grupo
+       FROM fin_cc_pessoas p LEFT JOIN fin_cc_mov m ON m.pessoa_id = p.id
+       LEFT JOIN fin_mov_partes pt ON pt.id = m.parte_id
+      GROUP BY p.id ORDER BY p.nome`);
+  /* Entra quem tem alguma coisa so no Farol, e as empresas sem grupo (as
+     despesas de representacao tambem tem de ter o seu). */
+  const pessoas = ps.filter((p) => p.n > 0 || (p.tipo === 'empresa' && !p.tem_grupo))
+    .map((p) => ({ id: p.id, nome: p.nome, empresa: p.tipo === 'empresa', splitwise: p.sw, ativo: p.ativo, n: p.n,
+      saldo: cent(p.saldo), partilhas: p.partilhas, desde: p.desde, tem_grupo: p.tem_grupo }));
+  const grupos = await all(
+    `SELECT c.id AS conta_id, c.nome, c.splitwise_grupo_id::text AS grupo,
+            COALESCE(json_agg(json_build_object('pessoa_id', p.id, 'nome', p.nome) ORDER BY p.nome) FILTER (WHERE p.id IS NOT NULL), '[]') AS membros
+       FROM fin_cc_contas c LEFT JOIN fin_cc_membros mb ON mb.conta_id = c.id LEFT JOIN fin_cc_pessoas p ON p.id = mb.pessoa_id
+      WHERE c.splitwise_grupo_id IS NOT NULL GROUP BY c.id ORDER BY c.nome`);
+  return { pessoas, grupos, email: Boolean(String(process.env.SPLITWISE_EMAIL_MEMBROS || '').indexOf('@') > 0) };
+}
+
+/* Passa uma pessoa (ou empresa) para o Splitwise: o grupo (o dela, novo, ou
+   um que ja existe - e entao ela e o membro escolhido desse grupo) e cada
+   lancamento antigo, um a um: as contas partilhadas como despesas, os
+   acertos do banco como pagamentos, o lancado a mao como despesa (ou
+   pagamento, num acerto). Pode correr outra vez: so leva o que falta. */
+const A_PASSAR = new Set();
+async function passarParaSplitwise(pessoaId, o) {
+  pessoaId = Number(pessoaId);
+  const op = o || {};
+  if (A_PASSAR.has(pessoaId)) throw erro(409, 'Já está a passar para o Splitwise.');
+  A_PASSAR.add(pessoaId);
+  const out = { pessoa_id: pessoaId, grupo: null, partilhas: 0, pagamentos: 0, despesas: 0, existentes: 0, erros: [] };
+  try {
+    const p = (await all('SELECT id, nome, splitwise_id::text AS splitwise_id FROM fin_cc_pessoas WHERE id = $1', [pessoaId]))[0];
+    if (!p) throw erro(404, 'Pessoa não encontrada.');
+    if (!(await splitwise.ativo().catch(() => false))) throw erro(409, 'O Splitwise não está ligado.');
+    /* O que ha para levar escolhe-se antes de mexer na pessoa (ao entrar no
+       Splitwise, os acertos do banco deixariam de contar). */
+    const linhas = await all(
+      `SELECT m.id, m.origem, m.valor, to_char(m.data,'YYYY-MM-DD') AS data, m.descricao, m.movimento_id, m.parte_id, pt.partilha_id
+         FROM fin_cc_mov m JOIN fin_cc_pessoas p ON p.id = m.pessoa_id LEFT JOIN fin_mov_partes pt ON pt.id = m.parte_id
+        WHERE m.pessoa_id = $1 AND ${SO_FAROL} ORDER BY m.data, m.id`, [pessoaId]);
+    /* O grupo. */
+    let g = null, alvo = pessoaId;
+    if (op.conta_id) {
+      const c = (await all('SELECT id, nome, splitwise_grupo_id::text AS grupo FROM fin_cc_contas WHERE id = $1 AND splitwise_grupo_id IS NOT NULL', [Number(op.conta_id)]))[0];
+      if (!c) throw erro(404, 'Esse grupo do Splitwise já não existe.');
+      const ms = await all('SELECT pessoa_id FROM fin_cc_membros WHERE conta_id = $1', [c.id]);
+      if (ms.some((x) => x.pessoa_id === pessoaId)) alvo = pessoaId;
+      else if (op.membro_id && ms.some((x) => x.pessoa_id === Number(op.membro_id))) alvo = Number(op.membro_id);
+      else if (ms.length === 1) alvo = ms[0].pessoa_id;
+      else throw erro(400, 'Diz quem é ' + p.nome + ' no grupo «' + c.nome + '».');
+      if (alvo !== pessoaId) {
+        if (p.splitwise_id) throw erro(400, p.nome + ' já está no Splitwise como outra pessoa: junta-as lá.');
+        await juntarPessoas(pessoaId, alvo);
+      }
+      g = { conta_id: c.id, grupo: Number(c.grupo), nome: c.nome };
+    } else {
+      g = await garantirGrupo(pessoaId);
+    }
+    out.pessoa_id = alvo;
+    out.grupo = g.nome || ((await all('SELECT nome FROM fin_cc_contas WHERE id = $1', [g.conta_id]))[0] || {}).nome;
+    /* As contas partilhadas: cada uma vai inteira, como as novas. */
+    const pids = [...new Set(linhas.filter((l) => l.partilha_id).map((l) => l.partilha_id))];
+    for (const pid of pids) {
+      try {
+        const ids = (await all('SELECT id FROM fin_mov_partes WHERE partilha_id = $1 AND pessoa_id = $2 AND NOT sw', [pid, alvo])).map((x) => x.id);
+        if (ids.length) {
+          await query('UPDATE fin_mov_partes SET sw = TRUE, cc_conta_id = $2 WHERE id = ANY($1::int[])', [ids, g.conta_id]);
+          await query('DELETE FROM fin_cc_mov WHERE parte_id = ANY($1::int[])', [ids]);
+        }
+        const r = await partilhaNoSplitwise(pid);
+        out.partilhas += r.criadas + r.atualizadas;
+        out.existentes += r.existentes;
+        r.erros.forEach((e) => out.erros.push(e));
+      } catch (e) { out.erros.push('Conta partilhada ' + pid + ': ' + e.message); }
+    }
+    /* O resto, um a um. */
+    const pessoa = (await all('SELECT id, nome, splitwise_id::text AS splitwise_id FROM fin_cc_pessoas WHERE id = $1', [alvo]))[0];
+    for (const l of linhas.filter((x) => !x.partilha_id)) {
+      try {
+        if (l.movimento_id) {
+          /* Um movimento do banco: e um pagamento entre os dois. */
+          const m = (await all("SELECT id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor FROM fin_movimentos WHERE id = $1", [l.movimento_id]))[0];
+          if (!m) continue;
+          await query("UPDATE fin_cc_mov SET origem = 'banco', conta_id = $2 WHERE id = $1", [l.id, g.conta_id]);
+          const r = await pagamentoSplitwise(m, pessoa, g.grupo);
+          if (r && r.erro) throw new Error(r.erro);
+          if (r && r.existente) out.existentes++; else out.pagamentos++;
+        } else {
+          const pagamento = /acerto|pagamento|devolu|reembols|liquid/i.test(l.descricao || '');
+          const id = await lancarNoSplitwise(alvo, g, { valor: Number(l.valor), data: l.data, descricao: l.descricao, pagamento,
+            detalhe: 'Transitado do Farol (' + l.origem + ')' });
+          await query('UPDATE fin_cc_mov SET apagado = TRUE, sw_pagamento_id = $2, sw_criado = TRUE, conta_id = $3 WHERE id = $1', [l.id, id, g.conta_id]);
+          if (pagamento) out.pagamentos++; else out.despesas++;
+        }
+      } catch (e) { out.erros.push((l.descricao || 'Lançamento') + ' (' + l.data + '): ' + e.message); }
+    }
+    await sincronizar().catch((e) => out.erros.push('Ler o Splitwise: ' + e.message));
+    console.log('[farol] contas partilhadas: passou para o Splitwise', p.nome, JSON.stringify(out));
+    return out;
+  } finally { A_PASSAR.delete(pessoaId); }
+}
+
+function instalarSplitwise(app, falha) {
+  app.get('/api/financas/cc/fora-do-splitwise', async (req, res) => {
+    try { res.json(await foraDoSplitwise()); } catch (e) { falha(res, e, 'o que falta passar para o Splitwise'); }
+  });
+  app.post('/api/financas/cc/pessoas/:id(\\d+)/splitwise', async (req, res) => {
+    try { res.json(await passarParaSplitwise(Number(req.params.id), req.body || {})); } catch (e) { falha(res, e, 'passar para o Splitwise'); }
+  });
+  /* Um grupo novo no Splitwise para uma pessoa ou empresa (que ja existe no
+     Farol, ou nova, pelo nome). */
+  app.post('/api/financas/cc/grupos', async (req, res) => {
+    try {
+      const b = req.body || {};
+      let pid = Number(b.pessoa_id) || null;
+      if (!pid) {
+        const nome = String(b.nome || '').trim().slice(0, 120);
+        if (!nome) throw erro(400, 'Falta o nome.');
+        pid = await resolverPessoa(nome);
+        if (b.empresa) await query("UPDATE fin_cc_pessoas SET tipo = 'empresa' WHERE id = $1", [pid]);
+      }
+      const g = await garantirGrupo(pid);
+      res.json({ pessoa_id: pid, conta_id: g.conta_id, grupo: g.nome || null, novo: Boolean(g.novo) });
+    } catch (e) { falha(res, e, 'o grupo do Splitwise'); }
+  });
+}
+
 module.exports = { instalar, arrancar, sincronizar, contaSplitwise, resumo, saldoTotalEm, ligarMovimento,
   dividir, desfazerDivisao, categoriaDaMinhaParte, abertos, reembolsoDe, pagador, resolverPessoa, sugerirDivisoes,
-  contasEmAberto, novaComEntrada, registarAcerto, despesaSplitwise, partilhaDaDespesaSplitwise, organizarContas, garantirCabecalhos, guardarPartilha, apagarPartilha, listarPartilhas, contaDireta, lerContas };
+  contasEmAberto, novaComEntrada, registarAcerto, despesaSplitwise, partilhaDaDespesaSplitwise, organizarContas, garantirCabecalhos, guardarPartilha, apagarPartilha, listarPartilhas, contaDireta, lerContas,
+  garantirGrupo, passarParaSplitwise, foraDoSplitwise, levarPartilhaAoSplitwise };

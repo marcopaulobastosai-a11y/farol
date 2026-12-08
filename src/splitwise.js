@@ -326,4 +326,24 @@ function instalar(app, opcoes) {
   });
 }
 
-module.exports = { instalar, lancar, lerGrupos, quemSou, fecharContas, pedir, ativo: async () => Boolean(await chave()) };
+/* Um grupo novo, com o Marco (entra sozinho, e quem cria) e um membro: um
+   utilizador que ja esta no Splitwise (user_id) ou um novo, por email. Quem
+   nao esta no Splitwise (os pais, uma empresa) entra com um email do proprio
+   Marco com «+» (marco+empresa@...), para os convites so lhe chegarem a ele. */
+async function criarGrupo(nome, membro) {
+  const corpo = { name: String(nome || 'Grupo').slice(0, 60), group_type: 'other', simplify_by_default: false };
+  if (membro && membro.user_id) corpo.users__0__user_id = Number(membro.user_id);
+  else if (membro && membro.email) {
+    corpo.users__0__first_name = String(membro.nome || nome || 'Membro').slice(0, 40);
+    corpo.users__0__email = String(membro.email);
+  }
+  const j = await pedir('/create_group', { metodo: 'POST', corpo });
+  const g = j && j.group;
+  if (!g || !g.id) throw erro(502, 'O Splitwise não devolveu o grupo criado.');
+  console.log('[farol] splitwise: grupo criado', g.id, '-', g.name);
+  await sincronizar().catch((e) => console.error('[farol] splitwise grupos:', e.message));
+  return { id: Number(g.id), nome: g.name, membros: (g.members || []).map((m) => ({ id: Number(m.id), nome: nomeDe(m), email: m.email || null })) };
+}
+
+module.exports = { instalar, lancar, lerGrupos, quemSou, fecharContas, pedir, criarGrupo, sincronizarGrupos: sincronizar,
+  ativo: async () => Boolean(await chave()) };
