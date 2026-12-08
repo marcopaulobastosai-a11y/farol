@@ -6,7 +6,7 @@
  * o area-tarefas.js desenha-os como sempre, e aqui só se esconde a caixa dele
  * quando se está noutro separador.
  *
- *   Finanças:   Resumo · Movimentos · Orçamentos · Análise · Contas correntes · Contas partilhadas · Pessoas
+ *   Finanças:   Resumo · Movimentos · Orçamentos · Análise · Contas partilhadas · Pessoas
  *               · Categorias & IA · Tarefas & papéis
  *   Património: Visão geral · Contas · Bens & dívidas · Tarefas & papéis
  *
@@ -36,7 +36,7 @@ var FN = {
 function fnGuardar(){ try { localStorage.setItem('fnEstado', JSON.stringify({ aba: FN.aba, ambito: FN.ambito })); } catch (e) {} }
 
 var FN_ABAS = {
-  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['iban','Contas & IBAN'],['orcamentos','Orçamentos'],['analise','Análise'],['relatorios','Relatórios'],['cc','Contas correntes'],['partilhadas','Contas partilhadas'],['pessoas','Pessoas'],['categorias','Categorias & IA'],['bancos','Bancos'],['area','Tarefas & papéis']],
+  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['iban','Contas & IBAN'],['orcamentos','Orçamentos'],['analise','Análise'],['relatorios','Relatórios'],['partilhadas','Contas partilhadas'],['pessoas','Pessoas'],['categorias','Categorias & IA'],['bancos','Bancos'],['area','Tarefas & papéis']],
   patrimonio: [['visao','Visão geral'],['contas','Contas'],['bens','Bens & dívidas'],['area','Tarefas & papéis']]
 };
 
@@ -699,6 +699,9 @@ function fnRender(qual){
   ['financas', 'patrimonio'].forEach(function(v){
     var abas = document.getElementById('fnt-' + v), corpo = document.getElementById('fnc-' + v), sec = document.getElementById('view-' + v);
     if (!abas || !corpo || !sec) return;
+    /* As contas correntes passaram a ser as contas partilhadas (um só
+       separador, tudo no Splitwise). */
+    if (v === 'financas' && FN.aba[v] === 'cc') { FN.aba[v] = 'partilhadas'; FN.ptVista = 'grupos'; }
     var aba = FN.aba[v];
     /* O area-tarefas.js põe a caixa dele no topo da secção; os separadores
        ficam sempre por cima dela. */

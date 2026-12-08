@@ -349,8 +349,8 @@ function fnBemJanela(b, pre){
    no Splitwise). Tambem se criam contas so do Farol com quem se quiser. */
 function fnTipoCc(c){
   if (c.grupo) return 'Grupo do Splitwise';
-  if (c.direta) return c.tipo === 'splitwise' ? 'Splitwise · sem grupo' : 'Só no Farol';
-  return 'Conta do Farol';
+  if (c.direta) return c.tipo === 'splitwise' ? 'Splitwise · sem grupo' : 'Fora do Splitwise · por passar';
+  return 'Fora do Splitwise · por passar';
 }
 function fnSegFiltro(chave, opcoes, conta){
   return h('div', { class: 'fn-seg', role: 'group' }, opcoes.map(function(o){
@@ -432,18 +432,21 @@ function fnRepresQuadro(corpo){
     cx.appendChild(h('p', { class: 'fn-nota' }, 'Não foi possível ler: ' + e.message)); });
 }
 
-function fn_financas_cc(corpo){
+function fnCcGrupos(corpo){
   fnCarregar(corpo, apiGestao('/api/financas/cc'), function(d){
     FN.ccEstado = FN.ccEstado || 'aberta';
-    FN.ccTipo = FN.ccTipo || 'todas';
-    var cs = (d.contas || []).filter(function(c){ return c.ativo; });
-    var passa = function(c, est, tp){ return (est === 'todas' || c.estado === est) && (tp === 'todas' || c.tipo === tp); };
-    fnCcBarra(corpo, d, [fnBtn('+ Conta corrente', function(){ fnContaCcJanela(null, d); }, 'primary')]);
+    FN.ccTipo = 'todas';
+    /* Só grupos do Splitwise. As contas sem grupo vazias (de quem já passou
+       para um grupo) não se mostram; as que ainda têm saldo ficam à vista,
+       marcadas como por passar. */
+    var cs = (d.contas || []).filter(function(c){ return c.ativo && (c.grupo || Math.abs(c.saldo) >= 0.01); });
+    var passa = function(c, est){ return est === 'todas' || c.estado === est; };
+    fnCcBarra(corpo, d, [fnBtn('+ Grupo no Splitwise', function(){ fnGrupoNovoJanela(d); }, 'primary')]);
+    fnForaDoSplitwise(corpo);
     fnCcKpis(corpo, d);
     corpo.appendChild(h('div', { class: 'fn-barra', style: 'gap:8px;flex-wrap:wrap' }, [
-      fnSegFiltro('ccEstado', [['aberta', 'Em aberto'], ['saldada', 'Saldadas'], ['todas', 'Todas']], function(k){ return cs.filter(function(c){ return passa(c, k, FN.ccTipo); }).length; }),
-      fnSegFiltro('ccTipo', [['todas', 'Todas'], ['splitwise', 'Splitwise'], ['farol', 'Só no Farol']])]));
-    var vis = cs.filter(function(c){ return passa(c, FN.ccEstado, FN.ccTipo); })
+      fnSegFiltro('ccEstado', [['aberta', 'Em aberto'], ['saldada', 'Saldadas'], ['todas', 'Todas']], function(k){ return cs.filter(function(c){ return passa(c, k); }).length; })]));
+    var vis = cs.filter(function(c){ return passa(c, FN.ccEstado); })
       .sort(function(a, b){ return Math.abs(b.saldo) - Math.abs(a.saldo) || (b.ultimo || '').localeCompare(a.ultimo || ''); });
     var linha = h('div', { class: 'fn-linha', style: 'align-items:flex-start' });
     var cartao = h('div', { class: 'card largo', style: 'padding:6px 10px' });
@@ -459,15 +462,15 @@ function fn_financas_cc(corpo){
         h('td', { class: 'r ' + (c.saldo > 0.005 ? 'fn-good' : c.saldo < -0.005 ? 'fn-bad' : '') }, Math.abs(c.saldo) < 0.005 ? 'acertado' : fnEur(c.saldo, true))
       ]));
     });
-    if (!cs.length) cartao.appendChild(fnVazio('Ainda não há contas correntes.', d.splitwise ? 'Carrega em «Ler o Splitwise agora»: cada grupo passa a ser uma conta corrente.' : 'Cria uma, ou liga o Splitwise.'));
+    if (!cs.length) cartao.appendChild(fnVazio('Ainda não há contas partilhadas.', d.splitwise ? 'Carrega em «Ler o Splitwise agora»: cada grupo passa a ser uma conta partilhada.' : 'Liga o Splitwise em Administração › Splitwise: as contas partilhadas vivem lá.'));
     else if (!vis.length) cartao.appendChild(fnVazio(FN.ccEstado === 'aberta' ? 'Nada em aberto.' : 'Nenhuma aqui.', 'Muda o filtro acima para ver as outras.'));
     else cartao.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:560px' }, [
-      h('thead', null, [h('tr', null, [h('th', null, 'Conta corrente'), h('th', null, 'Quem deve o quê'), h('th', null, 'Último'), h('th', { class: 'r' }, 'Saldo')])]), tb])]));
-    cartao.appendChild(h('p', { class: 'fn-nota', style: 'padding:8px' }, 'Saldo positivo: devem-te. Negativo: deves tu. Nos grupos do Splitwise o saldo é o de lá; somam-se as contas partilhadas que ficaram só no Farol e o que lançares à mão.'));
+      h('thead', null, [h('tr', null, [h('th', null, 'Grupo'), h('th', null, 'Quem deve o quê'), h('th', null, 'Último'), h('th', { class: 'r' }, 'Saldo')])]), tb])]));
+    cartao.appendChild(h('p', { class: 'fn-nota', style: 'padding:8px' }, 'Saldo positivo: devem-te. Negativo: deves tu. Cada pessoa ou empresa tem o seu grupo no Splitwise e o saldo é o de lá: o que partilhas, lanças à mão ou acertas aqui vai para lá.'));
     linha.appendChild(cartao);
     var painel = h('div', { class: 'card fn-painel' });
     var ab = cs.filter(function(c){ return c.id === FN.ccConta; })[0];
-    if (ab) fnPainelConta(painel, ab, d); else painel.appendChild(h('p', { class: 'fn-nota' }, 'Escolhe uma conta corrente para ver quem deve o quê, os movimentos e lançar acertos.'));
+    if (ab) fnPainelConta(painel, ab, d); else painel.appendChild(h('p', { class: 'fn-nota' }, 'Escolhe um grupo para ver quem deve o quê, os movimentos e lançar acertos.'));
     linha.appendChild(painel);
     corpo.appendChild(linha);
     var esc = (d.contas || []).filter(function(c){ return !c.ativo; });
@@ -483,23 +486,25 @@ function fnPainelConta(p, c, d){
       h('small', null, [m.splitwise && c.tipo === 'splitwise' ? 'Splitwise ' + fnEur(m.saldo_splitwise, true) : '', Math.abs(m.saldo_farol) >= 0.01 ? 'Farol ' + fnEur(m.saldo_farol, true) : ''].filter(Boolean).join(' · ') || 'sem nada em aberto')]),
       h('span', { class: 'fn-n ' + (m.saldo > 0.005 ? 'fn-good' : m.saldo < -0.005 ? 'fn-bad' : '') }, Math.abs(m.saldo) < 0.005 ? 'acertado' : fnEur(m.saldo, true))]);
   })));
-  /* Lançar à mão: um acerto, um empréstimo, o que não passou pelo banco. */
+  /* Lançar à mão: um acerto, um empréstimo, o que não passou pelo banco.
+     Vai para o grupo do Splitwise (ou para o grupo da pessoa, se esta conta
+     ainda estiver fora dele). */
   var quem = h('select', { class: 'fn-sel' }, c.membros.map(function(m){ return h('option', { value: m.pessoa_id }, m.nome); }));
   var dt = h('input', { class: 'fn-in', type: 'date', value: fnHoje() });
   var ds = h('input', { class: 'fn-in', placeholder: 'Descrição' });
   var vl = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: '0,00' });
   var sen = h('select', { class: 'fn-sel' }, [h('option', { value: '1' }, 'Deve-me'), h('option', { value: '-1' }, 'Devo eu')]);
   var recarregar = function(){ FN.cache = {}; fnRender('financas'); };
-  p.appendChild(h('div', { class: 'fn-caixa' }, [h('div', { class: 'mono' }, 'Lançar à mão'), h('div', { class: 'fn-campos' }, [c.membros.length > 1 ? fnCampo('Quem', quem) : null, fnCampo('Data', dt), fnCampo('Valor', vl), fnCampo('', sen)]), ds,
+  p.appendChild(h('div', { class: 'fn-caixa' }, [h('div', { class: 'mono' }, 'Lançar à mão no Splitwise'), h('div', { class: 'fn-campos' }, [c.membros.length > 1 ? fnCampo('Quem', quem) : null, fnCampo('Data', dt), fnCampo('Valor', vl), fnCampo('', sen)]), ds,
     h('div', { class: 'fn-acoes' }, [fnBtn('Lançar', function(){
       var v = Number(String(vl.value).replace(/\s/g, '').replace(',', '.'));
       if (!v) return fnAviso('Falta o valor.');
-      fnApi('/api/financas/cc/' + quem.value + '/mov', 'POST', { data: dt.value, descricao: ds.value || 'Acerto', valor: Math.abs(v) * Number(sen.value), conta_id: c.id }).then(recarregar, fnErro);
+      fnApi('/api/financas/cc/' + quem.value + '/mov', 'POST', { data: dt.value, descricao: ds.value || 'Despesa', valor: Math.abs(v) * Number(sen.value), conta_id: c.grupo ? c.id : null }).then(function(){ fnAviso('Lançado no Splitwise.'); recarregar(); }, fnErro);
     }, 'primary small'), fnBtn('Acertar', function(){
       var m = c.membros.filter(function(x){ return x.pessoa_id === Number(quem.value); })[0];
       if (!m || Math.abs(m.saldo) < 0.01) return fnAviso('Já está acertado.');
-      fnJanela('Acertar com ' + m.nome + '?', [h('p', null, 'Lança ' + fnEur(-m.saldo, true) + ' nesta conta e o saldo fica a zero.' + (c.tipo === 'splitwise' ? ' Se o acerto foi feito no Splitwise, não é preciso: aparece sozinho.' : ''))],
-        [{ txt: 'Acertar', pri: true, fn: function(){ return fnApi('/api/financas/cc/' + m.pessoa_id + '/mov', 'POST', { descricao: 'Acerto de contas', valor: -m.saldo, conta_id: c.id }).then(recarregar, fnErro); } }]);
+      fnJanela('Acertar com ' + m.nome + '?', [h('p', null, 'Lança no Splitwise um pagamento de ' + fnEur(Math.abs(m.saldo)) + ' e o saldo fica a zero. Se o dinheiro passou pelo banco, liga antes o movimento (Acerto de contas): o pagamento vai para o Splitwise sozinho.')],
+        [{ txt: 'Acertar', pri: true, fn: function(){ return fnApi('/api/financas/cc/' + m.pessoa_id + '/mov', 'POST', { descricao: 'Acerto de contas', valor: -m.saldo, conta_id: c.grupo ? c.id : null, pagamento: true }).then(recarregar, fnErro); } }]);
     }, 'small'), fnBtn('Editar', function(){ fnContaCcJanela(c, d); }, 'small')])]));
   var lista = h('div', { class: 'fn-lista' }, [h('p', { class: 'fn-nota' }, 'A ler…')]);
   p.appendChild(h('div', { class: 'mono' }, 'Movimentos'));
@@ -564,7 +569,7 @@ function fnContaCcJanela(c, d){
 /* ======================= CONTAS PARTILHADAS ======================= */
 /* Um pagamento (ou vários) dividido com outros: quanto pago eu e a linha de
    cada pessoa, que fica numa conta corrente (no Splitwise ou só no Farol). */
-function fn_financas_partilhadas(corpo){
+function fnPtDespesas(corpo){
   fnCarregar(corpo, apiGestao('/api/financas/partilhas'), function(d){
     FN.ptEstado = FN.ptEstado || 'aberta';
     var ps = d.partilhas || [];
@@ -676,32 +681,30 @@ function fnPartilhaJanela(movs, partilha){
    onde ela está, ou uma conta do Splitwise (um grupo, ou sem grupo). */
 function fnOpcoesContaCc(cc, sel, p, valor){
   clear(sel);
-  sel.appendChild(h('option', { value: 'f' }, 'Só no Farol'));
-  (cc.contas || []).filter(function(c){ return c.ativo && !c.direta && !c.grupo && p && c.membros.some(function(m){ return m.pessoa_id === p.id; }); }).forEach(function(c){
-    sel.appendChild(h('option', { value: 'c:' + c.id }, 'Farol · ' + c.nome));
-  });
-  if (p && p.splitwise_id) {
-    (cc.contas || []).filter(function(c){ return c.tipo === 'splitwise' && c.membros.some(function(m){ return m.pessoa_id === p.id; }); }).forEach(function(c){
-      sel.appendChild(h('option', { value: 's:' + c.id }, 'Splitwise · ' + (c.grupo ? c.nome : 'sem grupo')));
-    });
-  }
+  /* Só grupos do Splitwise: os da pessoa e, se ainda não tiver o seu, o
+     grupo novo que o Farol cria no Splitwise ao guardar. */
+  var gs = p ? (cc.contas || []).filter(function(c){ return c.grupo && c.membros.some(function(m){ return m.pessoa_id === p.id; }); })
+    .sort(function(a, b){ return a.membros.length - b.membros.length; }) : [];
+  gs.forEach(function(c){ sel.appendChild(h('option', { value: 's:' + c.id }, 'Splitwise · ' + c.nome)); });
+  var proprio = gs.some(function(c){ return c.membros.length === 1; });
+  if (!proprio) sel.appendChild(h('option', { value: 'n' }, 'Splitwise · criar o grupo ' + (p ? '«' + p.nome + '»' : 'desta pessoa')));
   if (valor && [].some.call(sel.options, function(o){ return o.value === valor; })) sel.value = valor;
 }
-/* O valor escolhido numa dessas listas, para mandar ao servidor. */
+/* O valor escolhido numa dessas listas, para mandar ao servidor. Sem conta,
+   o servidor usa (ou cria) o grupo da pessoa. */
 function fnContaEscolhida(v){
-  if (!v || v === 'f') return {};
-  if (v.charAt(0) === 's') return { conta_id: Number(v.slice(2)), splitwise: true };
-  return { conta_id: Number(v.slice(2)) };
+  if (v && v.charAt(0) === 's') return { conta_id: Number(v.slice(2)), splitwise: true };
+  return { splitwise: true };
 }
 /* O saldo de uma pessoa numa conta corrente (para se ver, ao escolher). */
 function fnSaldoNaConta(cc, p, v){
   if (!p) return null;
   var conta = null;
-  if (!v || v === 'f') conta = (cc.contas || []).filter(function(c){ return c.pessoa_direta_id === p.id; })[0];
-  else conta = (cc.contas || []).filter(function(c){ return c.id === Number(v.slice(2)); })[0];
+  if (!v || v.charAt(0) !== 's') return null;
+  conta = (cc.contas || []).filter(function(c){ return c.id === Number(v.slice(2)); })[0];
   var mb = conta ? conta.membros.filter(function(x){ return x.pessoa_id === p.id; })[0] : null;
   if (!mb) return null;
-  return v && v.charAt(0) === 's' ? mb.saldo_splitwise : (!v || v === 'f' ? mb.saldo_farol : mb.saldo);
+  return mb.saldo;
 }
 
 /* A janela da despesa partilhada (como no Splitwise): quem entra, eu
@@ -763,7 +766,7 @@ function fnPartilhaAbrir(movs, partilha, cc){
       if (eu) return;
       var naSw = String(cs.value || '').charAt(0) === 's';
       swb.style.display = naSw ? '' : 'none';
-      if (!naSw) { row._sw = null; swInfo.textContent = ''; }
+      if (!naSw) { row._sw = null; swInfo.textContent = 'Ao guardar, o Farol cria o grupo desta pessoa no Splitwise e lança lá a despesa.'; }
       else if (row._sw) swInfo.textContent = 'Liga a «' + row._sw.descricao + '» (' + fnData(row._sw.data) + ', ' + fnEur(row._sw.valor) + ') — no Splitwise não se cria nada.';
       else if (!(o.l && o.l.splitwise_despesa)) swInfo.textContent = 'Ao guardar, o Farol cria esta despesa no Splitwise (paga por ti, esta parte para esta pessoa) e fica ligada — a não ser que lá encontre uma igual. Se já lá está, usa «Já lá está…».';
       else swInfo.textContent = '';
@@ -951,7 +954,7 @@ function fnPartilhaAbrir(movs, partilha, cc){
     h('div', { class: 'fn-acoes' }, [fnBtn('+ Pessoa', function(){ linha({}); if (metodo === 'porcoes') rows()[rows().length - 1]._ei.value = '1'; if (metodo === 'ajustes') rows()[rows().length - 1]._ei.value = '0'; atualizar(); }, 'small')]),
     resumo,
     fnCampo('A minha parte vai para', catSel),
-    h('p', { class: 'fn-nota' }, 'A conta de cada pessoa: «Só no Farol» fica na conta corrente dela aqui, e o reembolso liga-se quando chegar ao banco. Numa conta do Splitwise, o Farol lança lá a despesa, mas primeiro procura se já lá está (mesmo valor, mesmas pessoas, perto da data) e, se estiver, só a liga. Para escolheres tu a que já lá está, carrega em «Já lá está…» na linha (cada linha pode ir para uma despesa diferente).')
+    h('p', { class: 'fn-nota' }, 'Cada pessoa fica num grupo do Splitwise (o dela é criado lá se ainda não existir). O Farol lança lá a despesa, mas primeiro procura se já lá está (mesmo valor, mesmas pessoas, perto da data) e, se estiver, só a liga. Para escolheres tu a que já lá está, carrega em «Já lá está…» na linha (cada linha pode ir para uma despesa diferente).')
   ], botoes, { folha: true, largo: true });
   var mods = document.querySelectorAll('.fn-mod'); if (mods.length) mods[mods.length - 1].classList.add('largo');
   atualizar();
@@ -1434,7 +1437,7 @@ function fnAcertoJanela(m, pessoaId){
       var s = fnSaldoNaConta(cc, p, cs.value);
       var sw = cs.value.charAt(0) === 's';
       info.textContent = (s == null ? '' : (Math.abs(s) < 0.01 ? 'Nesta conta está acertado. ' : s > 0 ? 'Nesta conta deve-te ' + fnEur(s) + '. ' : 'Nesta conta deves-lhe ' + fnEur(-s) + '. ')) +
-        (sw ? 'O pagamento vai para o Splitwise (se ainda lá não estiver um igual); o saldo é o de lá.' : 'Fica só no Farol.');
+        (sw ? 'O pagamento vai para o Splitwise (se ainda lá não estiver um igual); o saldo é o de lá.' : 'O Farol cria o grupo desta pessoa no Splitwise e o pagamento vai para lá.');
     };
     var escolher = function(){
       var p = porNome(nm.value);
@@ -1489,7 +1492,7 @@ function fn_financas_pessoas(corpo){
       var casa = p.person_id && typeof fnPessoaNome === 'function' ? fnPessoaNome(p.person_id) : '';
       tb.appendChild(h('tr', { class: 'clic' + (FN.ccPessoa === p.id ? ' on' : ''), onclick: function(){ FN.ccPessoa = FN.ccPessoa === p.id ? null : p.id; fnRender('financas'); } }, [
         h('td', null, [h('b', { style: 'font-weight:500' }, p.nome), h('small', { style: 'display:block' }, [p.splitwise_id ? 'Splitwise' : 'só no Farol', casa ? 'agregado: ' + casa : ''].filter(Boolean).join(' · '))]),
-        h('td', null, (p.contas_correntes || []).map(function(c){ return h('span', { class: 'fn-pill' + (c.tipo === 'splitwise' ? ' tr' : ''), style: 'margin:1px' }, (c.direta ? (c.tipo === 'splitwise' ? 'sem grupo' : 'Farol') : c.nome) + (Math.abs(c.saldo) >= 0.01 ? ' ' + fnEur(c.saldo, true) : '')); })),
+        h('td', null, (p.contas_correntes || []).map(function(c){ return h('span', { class: 'fn-pill' + (c.tipo === 'splitwise' ? ' tr' : ''), style: 'margin:1px' }, (c.direta ? (c.tipo === 'splitwise' ? 'sem grupo' : 'fora do Splitwise') : c.nome) + (Math.abs(c.saldo) >= 0.01 ? ' ' + fnEur(c.saldo, true) : '')); })),
         h('td', { class: 'r' }, p.n_partilhas ? String(p.n_partilhas) : '—'),
         h('td', { style: 'font-size:.75rem' }, p.ultimo ? fnData(p.ultimo) : '—'),
         h('td', { class: 'r ' + (p.saldo > 0.005 ? 'fn-good' : p.saldo < -0.005 ? 'fn-bad' : '') }, Math.abs(p.saldo) < 0.005 ? 'acertado' : fnEur(p.saldo, true))
@@ -1525,8 +1528,8 @@ function fnPainelPessoa(p, pessoa, d){
     }, 'small') : pessoa.splitwise_id && !pessoa.n && !pessoa.n_partilhas ? h('small', { class: 'fn-muted' }, 'Vem do Splitwise: arquiva-se (apagada, voltava na próxima leitura).') : null]));
   p.appendChild(h('div', { class: 'mono' }, 'Contas correntes'));
   p.appendChild(h('div', { class: 'fn-lista' }, (pessoa.contas_correntes || []).length ? pessoa.contas_correntes.map(function(c){
-    return h('div', { class: 'fn-li clic', style: 'cursor:pointer', onclick: function(){ FN.ccConta = c.id; FN.ccEstado = 'todas'; FN.ccTipo = 'todas'; FN.aba.financas = 'cc'; fnGuardar(); fnRender('financas'); } },
-      [h('div', { class: 'g' }, [c.direta ? (c.tipo === 'splitwise' ? 'Splitwise · sem grupo' : 'Só no Farol') : c.nome, h('small', null, c.tipo === 'splitwise' ? 'Splitwise' : 'Farol')]),
+    return h('div', { class: 'fn-li clic', style: 'cursor:pointer', onclick: function(){ FN.ccConta = c.id; FN.ccEstado = 'todas'; FN.ccTipo = 'todas'; FN.aba.financas = 'partilhadas'; FN.ptVista = 'grupos'; fnGuardar(); fnRender('financas'); } },
+      [h('div', { class: 'g' }, [c.direta ? (c.tipo === 'splitwise' ? 'Splitwise · sem grupo' : 'Fora do Splitwise · por passar') : c.nome, h('small', null, c.tipo === 'splitwise' ? 'Splitwise' : 'por passar para o Splitwise')]),
        h('span', { class: 'fn-n ' + (c.saldo > 0.005 ? 'fn-good' : c.saldo < -0.005 ? 'fn-bad' : '') }, Math.abs(c.saldo) < 0.005 ? 'acertado' : fnEur(c.saldo, true))]);
   }) : [h('p', { class: 'fn-nota' }, 'Em nenhuma.')]));
   var zp = h('div', { class: 'fn-lista' }, [h('p', { class: 'fn-nota' }, 'A ler…')]);
@@ -1893,3 +1896,100 @@ function fnLigacaoBem(ctxId){
     '@media (max-width:640px){.fn-ficha .fn-ficha-resumo{grid-template-columns:1fr}}';
   document.head.appendChild(st);
 })();
+
+/* ======================= CONTAS PARTILHADAS (um só separador) ======================= */
+/* As contas correntes e as contas partilhadas eram dois separadores; passou
+   a ser um só, «Contas partilhadas», e tudo vive no Splitwise: cada pessoa
+   ou empresa com quem há dinheiro partilhado tem o seu grupo lá. Vê-se por
+   grupo (quem deve o quê) ou por despesa (cada conta partilhada). */
+window.fn_financas_partilhadas = function(corpo){
+  FN.ptVista = FN.ptVista === 'despesas' ? 'despesas' : 'grupos';
+  corpo.appendChild(h('div', { class: 'fn-barra' }, [fnSegFiltro('ptVista', [['grupos', 'Por grupo'], ['despesas', 'Por despesa']])]));
+  var sub = h('div');
+  corpo.appendChild(sub);
+  if (FN.ptVista === 'despesas') fnPtDespesas(sub); else fnCcGrupos(sub);
+};
+window.fn_financas_cc = window.fn_financas_partilhadas;
+
+/* Um grupo novo no Splitwise, para uma pessoa ou empresa. */
+function fnGrupoNovoJanela(d){
+  var pessoas = (d.pessoas || []).filter(function(p){ return p.ativo; });
+  var nm = h('input', { class: 'fn-in', list: 'fn-dl-grupo', placeholder: 'Nome da pessoa ou empresa' });
+  var lista = h('datalist', { id: 'fn-dl-grupo' }, pessoas.map(function(p){ return h('option', { value: p.nome }); }));
+  var emp = h('input', { type: 'checkbox' });
+  fnJanela('Grupo no Splitwise', [
+    fnCampo('Com quem', nm), lista, h('label', { class: 'fn-check' }, [emp, 'É uma empresa (despesas de representação)']),
+    h('p', { class: 'fn-nota' }, 'O Farol cria no Splitwise um grupo só teu e desta pessoa. Quem não está no Splitwise entra com o teu email com «+» (os convites chegam só a ti).')
+  ], [{ txt: 'Criar o grupo', pri: true, fn: function(){
+    var n = nm.value.trim();
+    if (!n) { fnAviso('Falta o nome.'); return false; }
+    var p = pessoas.filter(function(x){ return x.nome.toLowerCase() === n.toLowerCase(); })[0];
+    return fnApi('/api/financas/cc/grupos', 'POST', p ? { pessoa_id: p.id } : { nome: n, empresa: emp.checked }).then(function(r){
+      fnAviso(r.novo ? 'Grupo «' + (r.grupo || n) + '» criado no Splitwise.' : 'Já tinha grupo no Splitwise.');
+      FN.ccConta = r.conta_id; FN.cache = {}; fnRender('financas');
+    }, fnErro);
+  } }], { folha: true });
+}
+
+/* O que ainda está fora do Splitwise (de antes de tudo ir para lá): uma
+   linha por pessoa ou empresa, com o grupo para onde vai e o botão que leva
+   cada lançamento antigo, um a um. */
+function fnForaDoSplitwise(corpo){
+  var cx = h('div');
+  corpo.appendChild(cx);
+  apiGestao('/api/financas/cc/fora-do-splitwise').then(function(r){
+    var ps = (r.pessoas || []).filter(function(p){ return p.ativo || p.n; });
+    if (!ps.length) return;
+    var n = ps.reduce(function(t, p){ return t + p.n; }, 0);
+    var card = h('div', { class: 'card largo', style: 'padding:6px 10px;border-left:3px solid var(--fn-out)' });
+    card.appendChild(h('header', null, [h('h3', null, 'Ainda fora do Splitwise'),
+      h('span', { class: 'mono' }, ps.length + (ps.length === 1 ? ' pessoa ou empresa' : ' pessoas ou empresas') + ' · ' + n + ' lançamentos')]));
+    card.appendChild(h('p', { class: 'fn-nota' }, 'Já não há contas só no Farol. Escolhe o grupo de cada um (o dele, criado agora, ou um que já exista) e carrega em «Passar»: cada lançamento antigo vai para lá — as contas partilhadas como despesas, os acertos do banco como pagamentos.' +
+      (r.email ? '' : ' Falta a variável SPLITWISE_EMAIL_MEMBROS no Railway para criar quem não está no Splitwise.')));
+    var tb = h('tbody');
+    ps.forEach(function(p){
+      var sel = h('select', { class: 'fn-sel', 'aria-label': 'Grupo de ' + p.nome }, [h('option', { value: '' }, p.tem_grupo ? 'O grupo dele' : 'Criar o grupo «' + p.nome + '»')]);
+      (r.grupos || []).forEach(function(g){ sel.appendChild(h('option', { value: g.conta_id }, g.nome + (g.membros.length ? ' · ' + g.membros.map(function(m){ return m.nome.split(' ')[0]; }).join(', ') : ''))); });
+      var membro = h('select', { class: 'fn-sel', style: 'display:none', 'aria-label': 'Quem é no grupo' });
+      sel.addEventListener('change', function(){
+        var g = (r.grupos || []).filter(function(x){ return String(x.conta_id) === sel.value; })[0];
+        clear(membro);
+        if (g && g.membros.length > 1 && !g.membros.some(function(m){ return m.pessoa_id === p.id; })) {
+          membro.appendChild(h('option', { value: '' }, 'Quem é ' + p.nome + '?'));
+          g.membros.forEach(function(m){ membro.appendChild(h('option', { value: m.pessoa_id }, m.nome)); });
+          membro.style.display = '';
+        } else membro.style.display = 'none';
+      });
+      var bt = fnBtn('Passar', function(){
+        var g = (r.grupos || []).filter(function(x){ return String(x.conta_id) === sel.value; })[0];
+        if (membro.style.display !== 'none' && !membro.value) return fnAviso('Diz quem é ' + p.nome + ' nesse grupo.');
+        var onde = g ? 'o grupo «' + g.nome + '»' : (p.tem_grupo ? 'o grupo dele' : 'um grupo novo «' + p.nome + '»');
+        fnJanela('Passar ' + p.nome + ' para o Splitwise?', [h('p', null, 'Vai para ' + onde + ' no Splitwise' +
+          (p.n ? ', com ' + p.n + (p.n === 1 ? ' lançamento' : ' lançamentos') + ' (saldo ' + fnEur(p.saldo, true) + '), um a um.' : '.') +
+          ' Fica lá como qualquer outra despesa: muda-se ou apaga-se lá.')],
+          [{ txt: 'Passar', pri: true, fn: function(){
+            bt.disabled = true; bt.textContent = 'A passar…';
+            var corpoP = {};
+            if (g) corpoP.conta_id = g.conta_id;
+            if (membro.value) corpoP.membro_id = Number(membro.value);
+            return fnApi('/api/financas/cc/pessoas/' + p.id + '/splitwise', 'POST', corpoP).then(function(x){
+              var feitos = x.partilhas + x.pagamentos + x.despesas;
+              fnAviso(p.nome + ' → ' + (x.grupo || 'Splitwise') + ': ' + feitos + ' lançados' + (x.existentes ? ', ' + x.existentes + ' já lá estavam' : '') +
+                (x.erros && x.erros.length ? '. Ficaram ' + x.erros.length + ' por passar: ' + x.erros.slice(0, 2).join('; ') : '.'));
+              FN.cache = {}; fnRender('financas');
+            }, function(e){ bt.disabled = false; bt.textContent = 'Passar'; return fnErro(e); });
+          } }]);
+      }, 'primary small');
+      tb.appendChild(h('tr', null, [
+        h('td', null, [h('b', { style: 'font-weight:500' }, p.nome), h('small', { style: 'display:block' }, [p.empresa ? 'empresa' : '', p.splitwise ? 'já no Splitwise' : 'ainda não está no Splitwise', p.desde ? 'desde ' + fnData(p.desde) : ''].filter(Boolean).join(' · '))]),
+        h('td', { class: 'r' }, String(p.n)),
+        h('td', { class: 'r ' + (p.saldo > 0.005 ? 'fn-good' : p.saldo < -0.005 ? 'fn-bad' : '') }, Math.abs(p.saldo) < 0.005 ? '—' : fnEur(p.saldo, true)),
+        h('td', null, [sel, membro]),
+        h('td', { class: 'r' }, bt)
+      ]));
+    });
+    card.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:680px' }, [
+      h('thead', null, [h('tr', null, [h('th', null, 'Pessoa ou empresa'), h('th', { class: 'r' }, 'Lançamentos'), h('th', { class: 'r' }, 'Saldo no Farol'), h('th', null, 'Vai para o grupo'), h('th', null, '')])]), tb])]));
+    cx.appendChild(card);
+  }, function(){ /* sem isto, o resto do ecrã continua */ });
+}
