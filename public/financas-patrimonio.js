@@ -1944,7 +1944,7 @@ function fnForaDoSplitwise(corpo){
     var card = h('div', { class: 'card largo', style: 'padding:6px 10px;border-left:3px solid var(--fn-out)' });
     card.appendChild(h('header', null, [h('h3', null, 'Ainda fora do Splitwise'),
       h('span', { class: 'mono' }, ps.length + (ps.length === 1 ? ' pessoa ou empresa' : ' pessoas ou empresas') + ' · ' + n + ' lançamentos')]));
-    card.appendChild(h('p', { class: 'fn-nota' }, 'Já não há contas só no Farol. Escolhe o grupo de cada um (o dele, criado agora, ou um que já exista) e carrega em «Passar»: cada lançamento antigo vai para lá — as contas partilhadas como despesas, os acertos do banco como pagamentos.' +
+    card.appendChild(h('p', { class: 'fn-nota' }, 'Já não há contas só no Farol. Escolhe o grupo de cada um (o dele, criado agora, ou um que já exista) e carrega em «Passar»: cada lançamento antigo vai para lá — as contas partilhadas como despesas, os acertos do banco como pagamentos. Se já está acertado por fora (ou não vale a pena levar), carrega em «Saldar»: fecha a conta aqui, a zero, sem ir nada para o Splitwise.' +
       (r.email ? '' : ' Falta a variável SPLITWISE_EMAIL_MEMBROS no Railway para criar quem não está no Splitwise.')));
     var tb = h('tbody');
     ps.forEach(function(p){
@@ -1980,12 +1980,29 @@ function fnForaDoSplitwise(corpo){
             }, function(e){ bt.disabled = false; bt.textContent = 'Passar'; return fnErro(e); });
           } }]);
       }, 'primary small');
+      /* Saldar: fechar a conta aqui, sem a levar para o Splitwise (já se
+         acertou por fora, ou não vale a pena). */
+      var bs = p.n ? fnBtn('Saldar', function(){
+        var ds = h('input', { class: 'fn-in', placeholder: 'Conta saldada (fora do Splitwise)' });
+        var acerto = Math.abs(p.saldo) >= 0.005;
+        fnJanela('Saldar a conta de ' + p.nome + '?', [
+          h('p', null, 'Fecha no Farol ' + (p.n === 1 ? 'o lançamento' : 'os ' + p.n + ' lançamentos') + ' de ' + p.nome + ', sem ir nada para o Splitwise. ' +
+            (acerto ? 'Fica registado um acerto de ' + fnEur(-p.saldo, true) + ' (' + (p.saldo > 0 ? p.nome + ' pagou-te' : 'pagaste a ' + p.nome) + ' por fora, ou deixou de contar) e o saldo fica a zero. ' : 'O saldo já está a zero. ') +
+            'Os lançamentos ficam no histórico.'),
+          acerto ? fnCampo('Descrição do acerto', ds) : h('span')
+        ], [{ txt: 'Saldar', pri: true, fn: function(){
+          return fnApi('/api/financas/cc/pessoas/' + p.id + '/saldar', 'POST', { descricao: ds.value }).then(function(x){
+            fnAviso(p.nome + ': conta saldada' + (x.acerto ? ' (acerto de ' + fnEur(x.acerto, true) + ')' : '') + '.');
+            FN.cache = {}; fnRender('financas');
+          }, fnErro);
+        } }]);
+      }, 'small') : h('span');
       tb.appendChild(h('tr', null, [
         h('td', null, [h('b', { style: 'font-weight:500' }, p.nome), h('small', { style: 'display:block' }, [p.empresa ? 'empresa' : '', p.splitwise ? 'já no Splitwise' : 'ainda não está no Splitwise', p.desde ? 'desde ' + fnData(p.desde) : ''].filter(Boolean).join(' · '))]),
         h('td', { class: 'r' }, String(p.n)),
         h('td', { class: 'r ' + (p.saldo > 0.005 ? 'fn-good' : p.saldo < -0.005 ? 'fn-bad' : '') }, Math.abs(p.saldo) < 0.005 ? '—' : fnEur(p.saldo, true)),
         h('td', null, [sel, membro]),
-        h('td', { class: 'r' }, bt)
+        h('td', { class: 'r', style: 'white-space:nowrap' }, [bs, ' ', bt])
       ]));
     });
     card.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:680px' }, [
