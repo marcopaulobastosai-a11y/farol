@@ -1657,7 +1657,7 @@ async function levarPartilhaAoSplitwise(pid) {
 }
 
 /* O que ainda vive so no Farol, por pessoa: o que se passa para o Splitwise. */
-const SO_FAROL = `NOT m.apagado AND (m.origem IN ('tu', 'partilha', 'reembolso')
+const SO_FAROL = `NOT m.apagado AND NOT m.arquivado AND (m.origem IN ('tu', 'partilha', 'reembolso')
                    OR (m.origem = 'banco' AND p.splitwise_id IS NULL AND m.sw_pagamento_id IS NULL))`;
 async function foraDoSplitwise() {
   const ps = await all(
@@ -1768,7 +1768,35 @@ async function passarParaSplitwise(pessoaId, o) {
   } finally { A_PASSAR.delete(pessoaId); }
 }
 
+/* Saldar no Farol, sem ir ao Splitwise: o que ficou so no Farol fecha-se
+   com um acerto do saldo que falta (pago fora, ou perdoado) e tudo fica
+   arquivado - continua a ver-se como historico, mas ja nao conta como por
+   passar nem pesa no saldo (soma zero). */
+async function saldarNoFarol(pessoaId, o) {
+  pessoaId = Number(pessoaId);
+  const p = (await all('SELECT id, nome FROM fin_cc_pessoas WHERE id = $1', [pessoaId]))[0];
+  if (!p) throw erro(404, 'Pessoa não encontrada.');
+  const ls = await all(`SELECT m.id, m.valor FROM fin_cc_mov m JOIN fin_cc_pessoas p ON p.id = m.pessoa_id WHERE m.pessoa_id = $1 AND ${SO_FAROL}`, [pessoaId]);
+  if (!ls.length) throw erro(400, 'Já não há nada só no Farol com ' + p.nome + '.');
+  const saldo = cent(ls.reduce((t, l) => t + Number(l.valor), 0));
+  const cli = await pool.connect();
+  try {
+    await cli.query('BEGIN');
+    if (Math.abs(saldo) >= 0.005) {
+      const desc = String((o && o.descricao) || '').trim().slice(0, 200) || 'Conta saldada (fora do Splitwise)';
+      await cli.query(`INSERT INTO fin_cc_mov (pessoa_id, data, descricao, valor, origem, arquivado) VALUES ($1, CURRENT_DATE, $2, $3, 'tu', TRUE)`, [pessoaId, desc, -saldo]);
+    }
+    await cli.query('UPDATE fin_cc_mov SET arquivado = TRUE WHERE id = ANY($1::int[])', [ls.map((l) => l.id)]);
+    await cli.query('COMMIT');
+  } catch (e) { await cli.query('ROLLBACK').catch(() => {}); throw e; } finally { cli.release(); }
+  console.log('[farol] contas partilhadas: saldada no Farol', p.nome, ls.length, 'lançamentos, acerto', -saldo);
+  return { pessoa: p.nome, lancamentos: ls.length, acerto: cent(-saldo) };
+}
+
 function instalarSplitwise(app, falha) {
+  app.post('/api/financas/cc/pessoas/:id(\\d+)/saldar', async (req, res) => {
+    try { res.json(await saldarNoFarol(Number(req.params.id), req.body || {})); } catch (e) { falha(res, e, 'saldar a conta'); }
+  });
   app.get('/api/financas/cc/fora-do-splitwise', async (req, res) => {
     try { res.json(await foraDoSplitwise()); } catch (e) { falha(res, e, 'o que falta passar para o Splitwise'); }
   });
