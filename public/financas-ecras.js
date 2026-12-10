@@ -125,7 +125,7 @@ function fn_financas_movimentos(corpo){
   /* A procura vai para a barra de cima, a seguir as areas, e nao se redesenha
      com os filtros: assim nao se perde o cursor a meio de escrever. */
   var qi = h('input', { class: 'fn-sel', type: 'search', placeholder: 'Procurar nome, descrição ou valor', value: FN.mov.q, 'aria-label': 'Procurar',
-    style: 'flex:1 1 240px;min-width:190px;max-width:430px' });
+    style: 'flex:1 1 200px;min-width:160px;max-width:320px' });
   var tmr = null;
   qi.addEventListener('input', function(){ clearTimeout(tmr); tmr = setTimeout(function(){ if (FN.mov.q !== qi.value.trim()) { FN.mov.q = qi.value.trim(); FN.mov.sel = {}; FN.mov.mostrar = 0; fnMovLista(zona); } }, 350); });
   /* As duas linhas de filtros ficam juntas numa caixa só, para poderem ficar
@@ -172,9 +172,9 @@ function fn_financas_movimentos(corpo){
     var scc = h('select', { class: 'fn-sel fn-selc' + (FN.mov.cc ? ' on' : ''), 'aria-label': 'Credor ou devedor', title: 'Credor ou devedor' }, [h('option', { value: '' }, 'Com quem — todos')]);
     scc.value = FN.mov.cc || '';
     scc.addEventListener('change', function(){ FN.mov.cc = scc.value; mudar(); });
-    f1.appendChild(scc);
-    /* ---- em baixo: a procura, o tempo, as sugestões e os botões ---- */
+    /* ---- em baixo: a procura, com quem, o tempo, as sugestões e os botões ---- */
     f.appendChild(qi);
+    f.appendChild(scc);
     fnCcNomes().then(function(ns){
       if (!scc.isConnected) return;
       var emp = ns.filter(function(x){ return x.empresa; }), pes = ns.filter(function(x){ return !x.empresa; });
@@ -371,7 +371,12 @@ function fnMovDesenhar(zona, d, qs){
   var rs = d.resumo || {};
   /* As sugestões já não ocupam a lista: contam-se no botão «✦ Sugestões»
      da barra, que abre a janela delas. */
-  FN.sug = { cat: rs.sugestoes || [], conf: rs.confianca, reemb: rs.reembolsos || 0, qs: qs };
+  var desenharAvisos = function(){
+    var velho = FN.sug || {};
+    FN.sug = { cat: rs.sugestoes || [], conf: rs.confianca, reemb: rs.reembolsos || 0, qs: qs, pares: velho.pares, tarefas: velho.tarefas };
+    fnSugPintar();
+  };
+  desenharAvisos();
   fnSugContar();
   var cartao = h('div', { class: 'card', style: 'padding:6px 10px' });
   zona.appendChild(cartao);

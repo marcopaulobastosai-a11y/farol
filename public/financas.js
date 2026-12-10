@@ -119,7 +119,7 @@ var FN_CSS =
   '.fn-banner .g{flex:1;min-width:220px}' +
   '.fn-presa .fn-barra{gap:6px}' +
   '.fn-presa > .fn-barra + .fn-barra{margin-top:6px}' +
-  '.fn-selc{width:auto;max-width:175px;text-overflow:ellipsis}' +
+  '.fn-selc{width:auto;max-width:160px;text-overflow:ellipsis}' +
   '.fn-selc.on,.fn-presa .fn-contas-btn.on{border-color:var(--accent);background:var(--accent-soft)}' +
   '.fn-sugbtn{border-color:var(--accent);background:var(--accent-soft);display:inline-flex;align-items:center;gap:4px}' +
   '.fn-sugbtn .fn-sugn{background:var(--accent);color:var(--surface,#fff);border-radius:999px;padding:0 7px;font-size:.75rem;font-weight:600;line-height:1.5}' +
