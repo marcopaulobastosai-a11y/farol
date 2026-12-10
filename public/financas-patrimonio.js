@@ -762,10 +762,16 @@ function fnPartilhaAbrir(movs, partilha, cc){
     /* Numa conta do Splitwise: escolher a despesa que já lá está para esta linha. */
     var swb = eu ? null : h('button', { type: 'button', class: 'btn small', style: 'flex:0 0 auto' }, 'Já lá está…');
     var swInfo = eu ? null : h('small', { class: 'fn-muted', style: 'flex:1 1 100%;margin:-2px 0 2px 26px' });
+    /* O nome da despesa neste grupo do Splitwise, quando não é a descrição
+       da conta (a fatura da MEO, no grupo com a Mónica, é «Telemóveis Meninas»). */
+    var nsw = eu ? null : h('input', { class: 'fn-in', style: 'flex:1 1 220px;margin:0 0 2px 26px;font-size:.8125rem',
+      placeholder: 'Nome no Splitwise (vazio: a descrição)', 'aria-label': 'Nome da despesa neste grupo do Splitwise',
+      value: (o.l && o.l.nome_splitwise) || '' });
     var mostrarSw = function(){
       if (eu) return;
       var naSw = String(cs.value || '').charAt(0) === 's';
       swb.style.display = naSw ? '' : 'none';
+      nsw.style.display = naSw && !row._sw ? '' : 'none';
       if (!naSw) { row._sw = null; swInfo.textContent = 'Ao guardar, o Farol cria o grupo desta pessoa no Splitwise e lança lá a despesa.'; }
       else if (row._sw) swInfo.textContent = 'Liga a «' + row._sw.descricao + '» (' + fnData(row._sw.data) + ', ' + fnEur(row._sw.valor) + ') — no Splitwise não se cria nada.';
       else if (!(o.l && o.l.splitwise_despesa)) swInfo.textContent = 'Ao guardar, o Farol cria esta despesa no Splitwise (paga por ti, esta parte para esta pessoa) e fica ligada — a não ser que lá encontre uma igual. Se já lá está, usa «Já lá está…».';
@@ -807,8 +813,8 @@ function fnPartilhaAbrir(movs, partilha, cc){
     ei.addEventListener('input', atualizar);
     var row = h('div', { class: 'fn-acoes fn-pt-l', style: 'margin-bottom:4px;flex-wrap:wrap;align-items:center' }, [on, quem, ei, cs, swb, vd,
       eu ? h('span', { style: 'width:30px' }) : h('button', { type: 'button', class: 'btn small', 'aria-label': 'Tirar', onclick: function(){ row.parentNode.removeChild(row); atualizar(); } }, '×'),
-      est.textContent ? est : null, swInfo]);
-    row._eu = eu; row._on = on; row._ni = ni; row._ei = ei; row._cs = cs; row._vd = vd; row._sw = null; row._mostrarSw = mostrarSw;
+      est.textContent ? est : null, swInfo, nsw]);
+    row._eu = eu; row._on = on; row._ni = ni; row._ei = ei; row._cs = cs; row._vd = vd; row._sw = null; row._mostrarSw = mostrarSw; row._nsw = nsw;
     mostrarSw();
     linhas.appendChild(row);
     return row;
@@ -930,8 +936,15 @@ function fnPartilhaAbrir(movs, partilha, cc){
     if (erro) { fnAviso(erro); return false; }
     var existente = {};
     rs.forEach(function(r){ if (!r._eu && r._sw && String(r._cs.value).charAt(0) === 's') existente[r._cs.value.slice(2)] = r._sw.id; });
+    var nomesSw = {};
+    rs.forEach(function(r){
+      if (r._eu || String(r._cs.value).charAt(0) !== 's') return;
+      var k = r._cs.value.slice(2), n = r._nsw.value.trim();
+      if (!nomesSw[k]) nomesSw[k] = n;
+    });
     var corpo = { movimentos: movs.map(function(m){ return m.id; }), descricao: desc.value.trim(), minha: minha, iguais: metodo === 'iguais', metodo: metodo, entrada_eu: entEu,
-      categoria_id: catSel.value ? Number(catSel.value) : null, linhas: ls, splitwise_existente: Object.keys(existente).length ? existente : undefined };
+      categoria_id: catSel.value ? Number(catSel.value) : null, linhas: ls, splitwise_existente: Object.keys(existente).length ? existente : undefined,
+      nomes_splitwise: Object.keys(nomesSw).length ? nomesSw : undefined };
     var q = partilha ? fnApi('/api/financas/partilhas/' + partilha.id, 'PUT', corpo) : fnApi('/api/financas/partilhas', 'POST', corpo);
     return q.then(function(r){ fnAvisoPartilha(r); FN.mov.sel = {}; fnMudou(); }, fnErro);
   } }];
