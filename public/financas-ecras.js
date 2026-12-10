@@ -140,39 +140,41 @@ function fn_financas_movimentos(corpo){
   presa.appendChild(f1); presa.appendChild(f);
   var desenharFiltros = function(){
     clear(f1); clear(f);
-    /* ---- em cima: as pastilhas, e à direita os botões ---- */
-    f1.appendChild(fnSegAmbito());
-    var seg = h('div', { class: 'fn-seg', role: 'group', 'aria-label': 'Estado' });
-    [['','Todos'],['categorizar','Por categorizar'],['sugestoes','Sugestões da IA'],['reconciliar','Por reconciliar'],['semdespesa','Sem despesa'],['reembolsos','Reembolsos'],['divididos','Divididos'],['reembolsar','Por reembolsar'],['repetidos','Repetidos']].forEach(function(o){
-      seg.appendChild(h('button', { type: 'button', class: FN.mov.estado === o[0] ? 'on' : '', onclick: function(){ FN.mov.estado = o[0]; mudar(); } }, o[1]));
-    });
-    /* Credito ou debito. E outra pergunta que a do estado, por isso tem o seu
-       proprio grupo: pode-se ver «por categorizar» so das saidas. */
-    var sg = h('div', { class: 'fn-seg', role: 'group', 'aria-label': 'Crédito ou débito' });
-    [['','Tudo'],['credito','Entradas'],['debito','Saídas']].forEach(function(o){
-      sg.appendChild(h('button', { type: 'button', class: FN.mov.sinal === o[0] ? 'on' : '', onclick: function(){ FN.mov.sinal = o[0]; mudar(); } }, o[1]));
-    });
-    f1.appendChild(sg);
-    /* O do estado e o mais comprido: vai em ultimo, para passar de linha
-       inteiro quando nao couber, em vez de se partir pelo meio. */
-    f1.appendChild(seg);
-    /* ---- em baixo: as caixas quadradas, e à direita o mês e os botões ----
-       As contas vêm à frente: é por onde se começa a estreitar a lista. */
-    f.appendChild(fnFiltroContas(mudar));
-    f.appendChild(fnSelArea());
-    f.appendChild(qi);
-    var sc = fnSelCategorias(FN.mov.categoria, 'Todas as categorias'); sc.setAttribute('aria-label', 'Categoria');
+    /* Duas linhas no máximo. Em cima os filtros que escolhem (todos caixas
+       de escolha, compactas, realçadas quando não estão no «todos»); em baixo
+       a procura, o tempo, as sugestões e os botões. */
+    var caixa = function(rotulo, opcoes, valor, mudou){
+      var s = h('select', { class: 'fn-sel fn-selc' + (valor ? ' on' : ''), 'aria-label': rotulo, title: rotulo });
+      opcoes.forEach(function(o){ s.appendChild(h('option', { value: o[0] }, o[1])); });
+      s.value = valor || '';
+      s.addEventListener('change', function(){ mudou(s.value); });
+      return s;
+    };
+    f1.appendChild(caixa('Âmbito', [['','Pessoal e profissional'],['pessoal','Pessoal'],['profissional','Profissional'],['investimentos','Investimentos']], FN.ambito === 'tudo' ? '' : FN.ambito,
+      function(v){ FN.ambito = v || 'tudo'; FN.cache = {}; fnGuardar(); fnRender(); }));
+    /* Credito ou debito: outra pergunta que a do estado, pode-se ver «por
+       categorizar» so das saidas. */
+    f1.appendChild(caixa('Entradas ou saídas', [['','Entradas e saídas'],['credito','Só entradas'],['debito','Só saídas']], FN.mov.sinal, function(v){ FN.mov.sinal = v; mudar(); }));
+    f1.appendChild(caixa('Estado', [['','Todos os estados'],['categorizar','Por categorizar'],['sugestoes','Sugestões da IA'],['reconciliar','Por reconciliar'],['semdespesa','Sem despesa'],['reembolsos','Reembolsos'],['divididos','Divididos'],['reembolsar','Por reembolsar'],['repetidos','Repetidos']],
+      FN.mov.estado, function(v){ FN.mov.estado = v; mudar(); }));
+    /* As contas: é por onde se começa a estreitar a lista. */
+    f1.appendChild(fnFiltroContas(mudar));
+    var sa = fnSelArea(); sa.classList.add('fn-selc'); if (FN.area) sa.classList.add('on');
+    f1.appendChild(sa);
+    var sc = fnSelCategorias(FN.mov.categoria, 'Todas as categorias'); sc.setAttribute('aria-label', 'Categoria'); sc.classList.add('fn-selc'); if (FN.mov.categoria) sc.classList.add('on');
     sc.insertBefore(h('option', { value: 'nenhuma' }, 'Sem categoria'), sc.children[1] || null);
     if (FN.mov.categoria) sc.value = FN.mov.categoria;
     sc.addEventListener('change', function(){ FN.mov.categoria = sc.value; mudar(); });
-    f.appendChild(sc);
+    f1.appendChild(sc);
     /* Credor ou devedor: tudo o que liga o movimento a uma conta corrente — a
        parte numa conta dividida, o acerto que a saldou, ou a empresa de uma
        despesa de representação. É por aqui que se vê tudo o que é do CA. */
-    var scc = h('select', { class: 'fn-sel', 'aria-label': 'Credor ou devedor' }, [h('option', { value: '' }, 'Com quem — todos')]);
+    var scc = h('select', { class: 'fn-sel fn-selc' + (FN.mov.cc ? ' on' : ''), 'aria-label': 'Credor ou devedor', title: 'Credor ou devedor' }, [h('option', { value: '' }, 'Com quem — todos')]);
     scc.value = FN.mov.cc || '';
     scc.addEventListener('change', function(){ FN.mov.cc = scc.value; mudar(); });
-    f.appendChild(scc);
+    f1.appendChild(scc);
+    /* ---- em baixo: a procura, o tempo, as sugestões e os botões ---- */
+    f.appendChild(qi);
     fnCcNomes().then(function(ns){
       if (!scc.isConnected) return;
       var emp = ns.filter(function(x){ return x.empresa; }), pes = ns.filter(function(x){ return !x.empresa; });
@@ -221,7 +223,12 @@ function fn_financas_movimentos(corpo){
       'Projeto: ' + (fnProjetoNome(FN.mov.projeto) || FN.mov.projeto),
       h('button', { type: 'button', class: 'btn small', 'aria-label': 'Tirar o filtro do projeto', style: 'padding:0 6px;min-height:0', onclick: function(){ FN.mov.projeto = ''; mudar(); } }, '×')]));
     f.appendChild(h('span', { class: 'fn-esp' }));
-    f.appendChild(fnBtn('Importar extrato', function(){ fnImportar(); }));
+    /* Todas as sugestões (IA, reembolsos, entre contas, tarefas) num botão
+       só, que abre a janela para aceitar ou recusar uma a uma. */
+    FN.sugBtn = h('button', { type: 'button', class: 'btn fn-sugbtn', style: 'display:none', onclick: function(){ fnSugestoesJanela(); } });
+    f.appendChild(FN.sugBtn);
+    fnSugPintar();
+    f.appendChild(fnBtn('Importar', function(){ fnImportar(); }));
     f.appendChild(fnBtn('+ Movimento', function(){ fnNovoMovimento(); }, 'primary'));
   };
   desenharFiltros();
@@ -362,30 +369,10 @@ function fnMovDesenhar(zona, d, qs){
   var ms = d.movimentos;
   var todosIds = d.todos || ms.map(function(m){ return [m.id, m.valor]; });
   var rs = d.resumo || {};
-  var avisos = h('div');
-  zona.appendChild(avisos);
-  var desenharAvisos = function(){
-    clear(avisos);
-    var sug = rs.sugestoes || [];
-    if (sug.length){
-      avisos.appendChild(h('div', { class: 'fn-banner' }, [h('span', { class: 'fn-pill ai' }, '✦ IA'),
-        h('div', { class: 'g' }, [h('b', null, sug.length + (sug.length === 1 ? ' movimento tem' : ' movimentos têm') + ' categoria sugerida'),
-          h('span', { class: 'fn-muted' }, (rs.confianca != null ? ' · confiança média ' + Math.round(rs.confianca * 100) + '%.' : '') + ' Vêm das tuas regras, do histórico e do Gemini.')]),
-        fnBtn('Aceitar ' + (sug.length === 1 ? 'a sugestão' : 'as ' + sug.length), function(){
-          fnApi('/api/financas/movimentos/lote', 'POST', { ids: sug, aceitar: true })
-            .then(function(r){ fnAviso(r.feitos + ' categorizados.'); fnMudou(); }, fnErro);
-        }, 'primary small')]));
-    }
-    if (rs.reembolsos && FN.mov.estado !== 'reembolsos'){
-      avisos.appendChild(h('div', { class: 'fn-banner' }, [h('span', { class: 'fn-pill ai' }, '✦ Reembolsos'),
-        h('div', { class: 'g' }, [h('b', null, rs.reembolsos + (rs.reembolsos === 1 ? ' entrada parece' : ' entradas parecem') + ' alguém a devolver a parte de uma conta'),
-          h('span', { class: 'fn-muted' }, ' · pelo nome de quem mandou e por um pagamento teu, dos dias antes, que é múltiplo exato do valor.')]),
-        fnBtn('Ver', function(){ FN.mov.estado = 'reembolsos'; FN.mov.sinal = ''; FN.mov.sel = {}; FN.mov.mostrar = 0; fnRender('financas'); }, 'small')]));
-    }
-  };
-  desenharAvisos();
-  fnAvisoPares(zona);
-  fnAvisoTarefas(zona);
+  /* As sugestões já não ocupam a lista: contam-se no botão «✦ Sugestões»
+     da barra, que abre a janela delas. */
+  FN.sug = { cat: rs.sugestoes || [], conf: rs.confianca, reemb: rs.reembolsos || 0, qs: qs };
+  fnSugContar();
   var cartao = h('div', { class: 'card', style: 'padding:6px 10px' });
   zona.appendChild(cartao);
   if (!ms.length) { fnCongelar(null); cartao.appendChild(fnVazio('Nenhum movimento com estes filtros.', (FN.mov.estado || FN.mov.sinal) ? 'Experimenta «Todos» ou outro período.' : null)); return; }
@@ -700,7 +687,7 @@ function fnFiltroContas(depois){
         h('span', null, [c.nome, h('small', { class: 'fn-muted', style: 'display:block' }, c.movimentos ? 'extrato até ' + fnData(c.atualizado) : 'sem movimentos')])]),
       h('button', { type: 'button', class: 'btn small', title: 'Só esta conta', onclick: function(){ aplicar([String(c.id)]); } }, 'só')]));
   });
-  var botao = h('button', { type: 'button', class: 'fn-sel', 'aria-label': 'Contas', 'aria-haspopup': 'true', style: 'text-align:left;min-width:170px' + (sel.length ? ';border-color:var(--accent-ink)' : '') }, rot + ' ▾');
+  var botao = h('button', { type: 'button', class: 'fn-sel fn-selc' + (sel.length ? ' on' : ''), 'aria-label': 'Contas', 'aria-haspopup': 'true', style: 'text-align:left;min-width:140px;white-space:nowrap;overflow:hidden' }, rot + ' ▾');
   var fora = function(e){ if (!caixa.contains(e.target) && e.target !== botao){ caixa.style.display = 'none'; document.removeEventListener('click', fora); } };
   botao.addEventListener('click', function(e){ e.stopPropagation(); var abre = caixa.style.display === 'none'; caixa.style.display = abre ? 'block' : 'none';
     if (abre) setTimeout(function(){ document.addEventListener('click', fora); }, 0); });
@@ -2150,4 +2137,242 @@ function fn_financas_analise(corpo){
     l2.appendChild(fnCard('Subscrições e débitos fixos', 'detetados no extrato', [lr]));
     corpo.appendChild(l2);
   });
+}
+
+
+/* ======================= SUGESTÕES ======================= */
+/* Conta tudo o que o Farol sugere para a lista à vista: categorias da IA,
+   entradas que parecem reembolsos, transferências entre contas e tarefas de
+   pagamento. As duas últimas leem-se à parte (ficam na cache). */
+function fnSugContar(){
+  var s = FN.sug || {};
+  fnSugPintar();
+  fnLer('pares', '/api/financas/pares/sugeridos').then(function(r){ s.pares = (r && r.pares) || []; fnSugPintar(); }, function(){});
+  fnLer('tarefasSug', '/api/financas/tarefas/sugeridas').then(function(r){ s.tarefas = (r && r.pares) || []; fnSugPintar(); }, function(){});
+}
+function fnSugTotais(){
+  var s = FN.sug || {};
+  return { cat: (s.cat || []).length, reemb: s.reemb || 0, pares: (s.pares || []).length, tarefas: (s.tarefas || []).length };
+}
+function fnSugPintar(){
+  var b = FN.sugBtn;
+  if (!b || !b.isConnected) return;
+  var t = fnSugTotais(), n = t.cat + t.reemb + t.pares + t.tarefas;
+  b.style.display = n ? '' : 'none';
+  clear(b);
+  b.appendChild(h('span', { class: 'fn-sugst' }, '✦'));
+  b.appendChild(document.createTextNode(' Sugestões '));
+  b.appendChild(h('span', { class: 'fn-sugn' }, String(n)));
+  b.title = [t.cat ? t.cat + ' categorias' : '', t.reemb ? t.reemb + ' reembolsos' : '', t.pares ? t.pares + ' entre contas' : '', t.tarefas ? t.tarefas + ' tarefas' : ''].filter(Boolean).join(' · ');
+}
+
+/* A janela das sugestões: um separador por tipo, e em cada linha aceitar
+   ou recusar. O que se recusa não volta a ser sugerido. */
+function fnSugestoesJanela(aba){
+  var t = fnSugTotais();
+  var abas = [['cat', 'Categorias', t.cat], ['reemb', 'Reembolsos', t.reemb], ['pares', 'Entre contas', t.pares], ['tarefas', 'Tarefas', t.tarefas]];
+  aba = aba || (abas.filter(function(a){ return a[2]; })[0] || abas[0])[0];
+  var mexeu = false;
+  var seg = h('div', { class: 'fn-seg', role: 'tablist', style: 'margin-bottom:10px' });
+  var area = h('div', { class: 'fn-sugarea' });
+  var pintarAbas = function(){
+    clear(seg);
+    abas.forEach(function(a){
+      seg.appendChild(h('button', { type: 'button', role: 'tab', class: a[0] === aba ? 'on' : '', onclick: function(){ aba = a[0]; pintarAbas(); desenhar(); } },
+        [a[1] + ' ', h('span', { class: 'fn-muted' }, String(a[2]))]));
+    });
+  };
+  var baixa = function(qual, n){ abas.forEach(function(a){ if (a[0] === qual) a[2] = Math.max(0, a[2] - (n || 1)); }); pintarAbas(); mexeu = true; };
+  var desenhar = function(){
+    clear(area);
+    if (aba === 'cat') fnSugCategorias(area, baixa);
+    else if (aba === 'reemb') fnSugReembolsos(area, baixa);
+    else if (aba === 'pares') fnSugPares(area, baixa);
+    else fnSugTarefas(area, baixa);
+  };
+  pintarAbas(); desenhar();
+  var j = fnJanela('✦ Sugestões', [h('p', { class: 'fn-nota', style: 'margin-top:0' }, 'O que o Farol acha destes movimentos. Aceita ou recusa uma a uma, ou escolhe várias e decide de uma vez. O que recusares não volta a aparecer.'), seg, area], [], { largo: true });
+  /* Ao fechar (seja como for), a lista por baixo volta a ler-se se alguma
+     coisa mudou. */
+  var obs = new MutationObserver(function(){ if (j.ov.isConnected) return; obs.disconnect(); if (mexeu) fnMudou(); });
+  obs.observe(document.body, { childList: true });
+}
+
+/* Uma lista com caixas de escolher, e por baixo os botões para as escolhidas. */
+function fnSugLista(area, itens, linha, acoes){
+  var marc = {};
+  var lista = h('div', { class: 'fn-lista fn-suglista' });
+  var rodape = h('div', { class: 'fn-acoes', style: 'justify-content:space-between;margin-top:10px' });
+  var todos = h('input', { type: 'checkbox', 'aria-label': 'Escolher todas' });
+  var cont = h('small', { class: 'fn-muted' });
+  var escolhidos = function(){ return itens.filter(function(x){ return marc[x._k] && !x._fora; }); };
+  var contar = function(){
+    var n = escolhidos().length, vivos = itens.filter(function(x){ return !x._fora; }).length;
+    cont.textContent = n ? n + ' escolhida' + (n > 1 ? 's' : '') : 'Nenhuma escolhida';
+    todos.checked = n && n === vivos;
+  };
+  var tirar = function(x){ x._fora = true; delete marc[x._k]; if (x._el && x._el.parentNode) x._el.parentNode.removeChild(x._el); contar();
+    if (!itens.some(function(y){ return !y._fora; })) { clear(area); area.appendChild(fnVazio('Já não há sugestões aqui.', null)); } };
+  itens.forEach(function(x, i){
+    x._k = 'k' + i;
+    var cb = h('input', { type: 'checkbox', 'aria-label': 'Escolher', onchange: function(e){ marc[x._k] = e.target.checked; contar(); } });
+    x._cb = cb;
+    x._el = h('div', { class: 'fn-sugli' }, [cb].concat(linha(x, function(){ tirar(x); })));
+    lista.appendChild(x._el);
+  });
+  todos.addEventListener('change', function(){ itens.forEach(function(x){ if (!x._fora) { marc[x._k] = todos.checked; x._cb.checked = todos.checked; } }); contar(); });
+  rodape.appendChild(h('label', { class: 'fn-check' }, [todos, cont]));
+  rodape.appendChild(h('div', { class: 'fn-acoes' }, acoes.map(function(a){
+    return fnBtn(a[0], function(){
+      var es = escolhidos();
+      if (!es.length) { fnAviso('Não escolheste nenhuma.'); return; }
+      Promise.resolve(a[1](es)).then(function(ok){ if (ok !== false) es.forEach(tirar); }, fnErro);
+    }, a[2] || 'small');
+  })));
+  area.appendChild(lista);
+  area.appendChild(rodape);
+  contar();
+}
+function fnSugCab(titulo, valor, sub){
+  return h('div', { style: 'flex:1;min-width:0' }, [
+    h('div', { style: 'display:flex;gap:8px;justify-content:space-between' }, [h('b', { style: 'font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, titulo),
+      h('b', { class: 'fn-n' + (valor < 0 ? '' : ' fn-good'), style: 'font-weight:500;white-space:nowrap' }, fnEur(valor))]),
+    h('small', { class: 'fn-muted', style: 'display:block' }, sub)]);
+}
+function fnSugQs(estado){
+  var p = new URLSearchParams((FN.sug && FN.sug.qs) || fnMovQs());
+  p.set('estado', estado); p.delete('id');
+  return '/api/financas/movimentos?' + p.toString() + '&desde=0&limite=500';
+}
+function fnSugRecusar(tipo, itens){
+  return fnApi('/api/financas/sugestoes/recusar', 'POST', { tipo: tipo, itens: itens }).then(function(r){
+    delete FN.cache['pares']; delete FN.cache['tarefasSug'];
+    fnAviso(r.feitos === 1 ? 'Recusada. Não volta a ser sugerida.' : r.feitos + ' recusadas. Não voltam a ser sugeridas.'); return r;
+  });
+}
+
+/* Categorias da IA: a sugerida já escolhida numa caixa — aceitar fica com a
+   que estiver na caixa (a da IA ou outra que se escolha). */
+function fnSugCategorias(area, baixa){
+  area.appendChild(h('p', { class: 'fn-nota' }, 'A ler…'));
+  apiGestao(fnSugQs('sugestoes')).then(function(d){
+    clear(area);
+    var ms = (d.movimentos || []).filter(function(m){ return !m.categoria_id && m.ia_categoria_id; });
+    if (!ms.length) { area.appendChild(fnVazio('Não há categorias sugeridas.', null)); return; }
+    var aceitar = function(lista){
+      var iguais = lista.filter(function(m){ return Number(m._sel.value) === m.ia_categoria_id; }).map(function(m){ return m.id; });
+      var outras = lista.filter(function(m){ return m._sel.value && Number(m._sel.value) !== m.ia_categoria_id; });
+      var semNada = lista.filter(function(m){ return !m._sel.value; });
+      if (semNada.length) { fnAviso('Escolhe uma categoria em todas as que vais aceitar.'); return Promise.resolve(false); }
+      var ps = [];
+      if (iguais.length) ps.push(fnApi('/api/financas/movimentos/lote', 'POST', { ids: iguais, aceitar: true }));
+      outras.forEach(function(m){ ps.push(fnApi('/api/financas/movimentos/' + m.id, 'PATCH', { categoria_id: Number(m._sel.value) })); });
+      return Promise.all(ps).then(function(){ baixa('cat', lista.length); fnAviso(lista.length === 1 ? 'Categorizado.' : lista.length + ' categorizados.'); });
+    };
+    var recusar = function(lista){
+      return fnSugRecusar('categoria', lista.map(function(m){ return { movimento_id: m.id }; })).then(function(){ baixa('cat', lista.length); });
+    };
+    fnSugLista(area, ms, function(m, tirar){
+      var c = fnConta(m.conta_id);
+      m._sel = fnSelCategorias(m.ia_categoria_id, '— escolhe —');
+      m._sel.value = String(m.ia_categoria_id);
+      m._sel.style.maxWidth = '230px';
+      return [fnSugCab(m.titulo || m.descricao, m.valor, fnData(m.data) + ' · ' + (c ? c.nome : '') + (m.titulo && m.titulo !== m.descricao ? ' · ' + m.descricao : '')),
+        h('div', { class: 'fn-sugdir' }, [
+          h('span', { class: 'fn-pill ai', title: 'Confiança da sugestão' }, '✦ ' + Math.round((m.ia_confianca || 0) * 100) + '%'), m._sel,
+          fnBtn('Aceitar', function(){ aceitar([m]).then(function(ok){ if (ok !== false) tirar(); }, fnErro); }, 'primary small'),
+          fnBtn('Recusar', function(){ recusar([m]).then(tirar, fnErro); }, 'small')])];
+    }, [['Recusar escolhidas', recusar], ['Aceitar escolhidas', aceitar, 'primary small']]);
+  }, function(e){ clear(area); area.appendChild(fnVazio('Não foi possível ler.', e.message)); });
+}
+
+/* Entradas que parecem alguém a devolver uma parte, ou a parte de uma conta. */
+function fnSugReembolsos(area, baixa){
+  area.appendChild(h('p', { class: 'fn-nota' }, 'A ler…'));
+  apiGestao(fnSugQs('reembolsos')).then(function(d){
+    clear(area);
+    var ms = (d.movimentos || []).filter(function(m){ return (m.reembolso || m.divisao) && !m.cc_pessoa_id; });
+    if (!ms.length) { area.appendChild(fnVazio('Não há reembolsos sugeridos.', null)); return; }
+    var um = function(m){
+      if (m.reembolso) return fnApi('/api/financas/movimentos/' + m.id, 'PATCH', { cc_pessoa_id: m.reembolso.pessoa_id });
+      return fnApi('/api/financas/movimentos/' + m.id + '/devolucao', 'POST', { debito_id: m.divisao.movimento_id, creditos: m.divisao.pagos.map(function(x){ return { id: x.id }; }) });
+    };
+    var aceitar = function(lista){
+      return lista.reduce(function(p, m){ return p.then(function(){ return um(m); }); }, Promise.resolve()).then(function(){
+        baixa('reemb', lista.length); fnAviso(lista.length === 1 ? 'Ligado.' : lista.length + ' ligados.'); });
+    };
+    var recusar = function(lista){
+      var its = lista.map(function(m){ return m.reembolso ? { movimento_id: m.id, alvo_id: m.reembolso.pessoa_id } : { movimento_id: m.id, alvo_id: 0 }; });
+      var reemb = its.filter(function(x, i){ return lista[i].reembolso; }), div = its.filter(function(x, i){ return !lista[i].reembolso; });
+      var ps = [];
+      if (reemb.length) ps.push(fnSugRecusar('reembolso', reemb));
+      if (div.length) ps.push(fnSugRecusar('divisao', div));
+      return Promise.all(ps).then(function(){ baixa('reemb', lista.length); });
+    };
+    fnSugLista(area, ms, function(m, tirar){
+      var c = fnConta(m.conta_id);
+      var o = m.reembolso ? 'Reembolso de ' + m.reembolso.nome + (m.reembolso.motivo ? ' — ' + m.reembolso.motivo : '')
+        : 'A parte de «' + m.divisao.descricao + '»';
+      var conf = (m.reembolso || m.divisao).confianca;
+      return [fnSugCab(m.titulo || m.descricao, m.valor, fnData(m.data) + ' · ' + (c ? c.nome : '')),
+        h('div', { class: 'fn-sugdir' }, [
+          h('span', { class: 'fn-pill ai', style: 'max-width:260px;white-space:normal;text-align:left' }, '✦ ' + o + (conf ? ' · ' + Math.round(conf * 100) + '%' : '')),
+          fnBtn('Aceitar', function(){ aceitar([m]).then(tirar, fnErro); }, 'primary small'),
+          fnBtn('Recusar', function(){ recusar([m]).then(tirar, fnErro); }, 'small')])];
+    }, [['Recusar escolhidas', recusar], ['Aceitar escolhidas', aceitar, 'primary small']]);
+  }, function(e){ clear(area); area.appendChild(fnVazio('Não foi possível ler.', e.message)); });
+}
+
+/* Transferências que parecem ir de uma conta para outra. */
+function fnSugPares(area, baixa){
+  var ps = (FN.sug && FN.sug.pares) || [];
+  if (!ps.length) { area.appendChild(fnVazio('Não há transferências sugeridas.', null)); return; }
+  var aceitar = function(lista){
+    return fnApi('/api/financas/pares', 'POST', { pares: lista.map(function(x){ return [x.saida.id, x.entrada.id]; }) }).then(function(r){
+      delete FN.cache['pares']; baixa('pares', lista.length); fnAviso((r.feitos || lista.length) + ' ligadas.'); });
+  };
+  var recusar = function(lista){
+    return fnApi('/api/financas/pares/nao', 'POST', { pares: lista.map(function(x){ return [x.saida.id, x.entrada.id]; }) }).then(function(){
+      delete FN.cache['pares']; baixa('pares', lista.length); fnAviso('Não voltam a ser sugeridas.'); });
+  };
+  fnSugLista(area, ps.slice(), function(x, tirar){
+    return [h('div', { style: 'flex:1;min-width:0' }, [
+        h('div', { style: 'display:flex;gap:8px;justify-content:space-between' }, [h('b', { style: 'font-weight:500' }, x.saida.conta + ' → ' + x.entrada.conta), h('b', { class: 'fn-n', style: 'font-weight:500' }, fnEur(-x.saida.valor))]),
+        h('small', { class: 'fn-muted', style: 'display:block' }, fnData(x.saida.data) + ' · ' + x.saida.descricao),
+        h('small', { class: 'fn-muted', style: 'display:block' }, fnData(x.entrada.data) + ' · ' + x.entrada.descricao)]),
+      h('div', { class: 'fn-sugdir' }, [
+        h('span', { class: 'fn-pill ' + (x.duvidoso ? 'warn' : 'ai') }, x.duvidoso ? 'há outra igual' : '✦ ' + Math.round(x.confianca * 100) + '%'),
+        fnBtn('Ligar', function(){ aceitar([x]).then(tirar, fnErro); }, 'primary small'),
+        fnBtn('Não são', function(){ recusar([x]).then(tirar, fnErro); }, 'small')])];
+  }, [['Recusar escolhidas', recusar], ['Ligar escolhidas', aceitar, 'primary small']]);
+}
+
+/* Movimentos que parecem pagar uma tarefa de pagamento. */
+function fnSugTarefas(area, baixa){
+  var ps = ((FN.sug && FN.sug.tarefas) || []).slice();
+  if (!ps.length) { area.appendChild(fnVazio('Não há tarefas sugeridas.', null)); return; }
+  var aceitar = function(lista){
+    var ok = lista.filter(function(x){ return !x.conflito; });
+    if (!ok.length) { fnAviso('Essas têm despesas diferentes: abre o movimento para escolher.'); return Promise.resolve(false); }
+    var pares = ok.map(function(x){ return { movimento_id: x.movimento.id, task_id: x.tarefa.id }; });
+    return fnApi('/api/financas/tarefas/ligar', 'POST', { pares: pares, ids: pares.map(function(x){ return x.movimento_id; }) }).then(function(r){
+      delete FN.cache['tarefasSug']; baixa('tarefas', r.ligados);
+      apiGestao('/api/gestao').then(function(d){ window.G = d; }, function(){});
+      fnAviso(r.ligados + ' ligados' + (r.saltados.length ? '; ' + r.saltados.length + ' ficaram por ligar (' + r.saltados[0].motivo + ')' : '') + '.');
+    });
+  };
+  var recusar = function(lista){
+    return fnSugRecusar('tarefa', lista.map(function(x){ return { movimento_id: x.movimento.id, alvo_id: x.tarefa.id }; })).then(function(){ baixa('tarefas', lista.length); });
+  };
+  fnSugLista(area, ps, function(x, tirar){
+    var t = x.tarefa, mv = x.movimento;
+    return [h('div', { style: 'flex:1;min-width:0' }, [
+        h('div', { style: 'display:flex;gap:8px;justify-content:space-between' }, [h('b', { style: 'font-weight:500' }, t.title), h('b', { class: 'fn-n', style: 'font-weight:500' }, fnEur(mv.valor))]),
+        h('small', { class: 'fn-muted', style: 'display:block' }, fnData(mv.data) + ' · ' + mv.conta + ' · ' + mv.descricao),
+        h('small', { class: 'fn-muted', style: 'display:block' }, [t.area, t.paid_on ? 'paga a ' + fnData(t.paid_on) : 'por pagar' + (t.due_on ? ', vence a ' + fnData(t.due_on) : '')].filter(Boolean).join(' · ') + ' · ' + x.porque.join(' · '))]),
+      h('div', { class: 'fn-sugdir' }, [
+        x.conflito ? h('span', { class: 'fn-pill warn' }, 'despesas diferentes') : h('span', { class: 'fn-pill ai' }, '✦ ' + Math.round(x.score * 100) + '%' + (t.paid_on ? '' : ' · fica paga')),
+        x.conflito ? null : fnBtn('Ligar', function(){ aceitar([x]).then(function(ok){ if (ok !== false) tirar(); }, fnErro); }, 'primary small'),
+        fnBtn('Não é', function(){ recusar([x]).then(tirar, fnErro); }, 'small')])];
+  }, [['Recusar escolhidas', recusar], ['Ligar escolhidas', aceitar, 'primary small']]);
 }

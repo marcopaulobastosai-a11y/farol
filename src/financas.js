@@ -243,7 +243,7 @@ async function categorizar(ids, opcoes) {
   const filtro = ids && ids.length ? 'AND m.id = ANY($1::int[])' : '';
   const pend = await all(
     `SELECT m.id, m.conta_id, to_char(m.data,'YYYY-MM-DD') AS data, m.descricao, m.valor, m.ia_em,
-            (m.ia_categoria_id IS NOT NULL) AS tem_sugestao
+            (m.ia_categoria_id IS NOT NULL) AS tem_sugestao, m.ia_recusada
        FROM fin_movimentos m WHERE m.categoria_id IS NULL ${filtro}
       ORDER BY m.data DESC LIMIT 3000`, ids && ids.length ? [ids] : []);
   if (!pend.length) return { regra: 0, sugestoes: 0, modelo: 0 };
@@ -262,7 +262,7 @@ async function categorizar(ids, opcoes) {
                      context_id = COALESCE($2, context_id) WHERE id = $3`, [r.categoria_id, r.context_id, m.id]);
       await query('UPDATE fin_regras SET usos = usos + 1 WHERE id = $1', [r.id]);
       nRegra++;
-    } else if (o.refazer || !m.tem_sugestao) resto.push(m);
+    } else if (o.refazer || (!m.tem_sugestao && !m.ia_recusada)) resto.push(m);
     /* As regras valem sempre (passam a frente de uma sugestao antiga); o
        resto so volta a ser sugerido quando ainda nao tinha sugestao ou
        quando se pede para refazer. */
@@ -859,10 +859,16 @@ async function sugestoesDeEntradas(lista, B) {
     B.contaPor[m.conta_id] && B.contaPor[m.conta_id].pessoal && B.contaPor[m.conta_id].tipo !== 'investimento');
   if (!entradas.length) return out;
   entradas.forEach((m) => { out[m.id] = { pagador: cc.pagador(m.descricao) }; });
+  /* O que o Marco ja disse que nao e nao volta a ser sugerido. */
+  const nao = new Set((await all("SELECT tipo, movimento_id, alvo_id FROM fin_sug_nao WHERE tipo IN ('reembolso','divisao') AND movimento_id = ANY($1::int[])",
+    [entradas.map((m) => m.id)])).map((x) => x.tipo + ':' + x.movimento_id + ':' + x.alvo_id));
   const ab = await cc.abertos();
-  if (ab.length) entradas.forEach((m) => { const r = cc.reembolsoDe(m, ab); if (r.length) out[m.id].reembolso = r[0]; });
+  if (ab.length) entradas.forEach((m) => {
+    const r = cc.reembolsoDe(m, ab).filter((x) => !nao.has('reembolso:' + m.id + ':' + x.pessoa_id));
+    if (r.length) out[m.id].reembolso = r[0];
+  });
   /* Sem nada registado: pode ser a parte de uma conta que o Marco pagou. */
-  const semDono = entradas.filter((m) => !out[m.id].reembolso);
+  const semDono = entradas.filter((m) => !out[m.id].reembolso && !nao.has('divisao:' + m.id + ':0'));
   if (semDono.length) {
     const sd = await cc.sugerirDivisoes(semDono);
     semDono.forEach((m) => { if (sd[m.id]) out[m.id].divisao = sd[m.id]; });
@@ -1203,13 +1209,14 @@ async function tarefasSugeridas(B) {
         AND (t.paid_on >= CURRENT_DATE - 200 OR (t.status <> 'concluida' AND t.due_on >= CURRENT_DATE - 200))
         AND NOT EXISTS (SELECT 1 FROM fin_movimentos mm WHERE mm.task_id = t.id OR (t.expense_id IS NOT NULL AND mm.expense_id = t.expense_id))`);
   const pares = [];
+  const naoT = new Set((await all("SELECT movimento_id, alvo_id FROM fin_sug_nao WHERE tipo = 'tarefa'")).map((x) => x.movimento_id + ':' + x.alvo_id));
   movs.forEach((m) => {
     const daArea = m.ctx ? new Set(areasDe(B, m.ctx)) : new Set();
     tarefas.forEach((t) => {
       const ref = t.paid_on || t.due_on;
       if (!ref || Math.abs(diasEntre(ref, m.data)) > 30) return;
       const r = pontuarTarefa(m, t, daArea.has(t.context_id));
-      if (r.score >= 0.8 && r.porque[0] === 'mesmo valor') pares.push({ m, t, score: r.score, porque: r.porque });
+      if (r.score >= 0.8 && r.porque[0] === 'mesmo valor' && !naoT.has(m.id + ':' + t.id)) pares.push({ m, t, score: r.score, porque: r.porque });
     });
   });
   pares.sort((a, b) => b.score - a.score);
@@ -2323,6 +2330,28 @@ function instalar(app) {
       res.json({ ok: true });
     } catch (e) { falha(res, e, 'a tarefa'); }
   });
+  /* Recusar sugestoes: a categoria da IA, o reembolso, a divisao ou a tarefa
+     que o Farol achou e nao e. Nao voltam a aparecer. */
+  app.post('/api/financas/sugestoes/recusar', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const tipo = String(b.tipo || '');
+      const itens = (Array.isArray(b.itens) ? b.itens : []).slice(0, 1000)
+        .map((x) => ({ m: Number(x.movimento_id), a: Number(x.alvo_id) || 0 })).filter((x) => x.m);
+      if (!itens.length) throw erro(400, 'Nenhuma sugestão.');
+      if (tipo === 'categoria') {
+        const r = await all(`UPDATE fin_movimentos SET ia_categoria_id = NULL, ia_confianca = NULL, ia_fonte = NULL, ia_recusada = true
+                              WHERE id = ANY($1::int[]) AND categoria_id IS NULL RETURNING id`, [itens.map((x) => x.m)]);
+        return res.json({ feitos: r.length });
+      }
+      if (['reembolso', 'divisao', 'tarefa'].indexOf(tipo) < 0) throw erro(400, 'Tipo de sugestão desconhecido.');
+      for (const x of itens) {
+        await query('INSERT INTO fin_sug_nao (tipo, movimento_id, alvo_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [tipo, x.m, x.a]);
+      }
+      res.json({ feitos: itens.length });
+    } catch (e) { falha(res, e, 'as sugestões'); }
+  });
+
   app.get('/api/financas/tarefas/sugeridas', async (req, res) => {
     try { res.json({ pares: await tarefasSugeridas(await base()) }); }
     catch (e) { falha(res, e, 'as tarefas sugeridas'); }

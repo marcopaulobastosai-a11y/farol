@@ -391,3 +391,14 @@ END $$;
 ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS iban TEXT;
 ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS bic TEXT;
 ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS titulares TEXT;
+
+-- Sugestoes recusadas (10 dez 2026): a categoria da IA recusada nao volta a
+-- ser sugerida; um reembolso, uma divisao ou uma tarefa recusados tambem nao.
+ALTER TABLE fin_movimentos ADD COLUMN IF NOT EXISTS ia_recusada BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS fin_sug_nao (
+  tipo         TEXT NOT NULL,
+  movimento_id INTEGER NOT NULL REFERENCES fin_movimentos(id) ON DELETE CASCADE,
+  alvo_id      INTEGER NOT NULL DEFAULT 0,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tipo, movimento_id, alvo_id)
+);
