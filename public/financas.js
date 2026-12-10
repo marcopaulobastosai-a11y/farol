@@ -36,13 +36,27 @@ var FN = {
 function fnGuardar(){ try { localStorage.setItem('fnEstado', JSON.stringify({ aba: FN.aba, ambito: FN.ambito })); } catch (e) {} }
 
 var FN_ABAS = {
-  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['iban','Contas & IBAN'],['orcamentos','Orçamentos'],['analise','Análise'],['relatorios','Relatórios'],['partilhadas','Contas partilhadas'],['pessoas','Pessoas'],['categorias','Categorias & IA'],['bancos','Bancos'],['area','Tarefas & papéis']],
+  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['iban','Contas bancárias'],['orcamentos','Orçamentos'],['analise','Análise'],['relatorios','Relatórios'],['partilhadas','Contas partilhadas'],['categorias','Categorias & IA']],
   patrimonio: [['visao','Visão geral'],['contas','Contas'],['bens','Bens & dívidas'],['area','Tarefas & papéis']]
 };
+/* Páginas sem separador próprio: abrem-se por um botão e o separador que
+   fica aceso é o da página de onde vêm. «Tarefas & papéis» das Finanças
+   saiu (vai-se às Tarefas pelo menu). */
+var FN_ABA_PAI = { financas: { bancos: 'iban', pessoas: 'partilhadas', cc: 'partilhadas' } };
+function fnAbaValida(v, aba){
+  if ((FN_ABAS[v] || []).some(function(a){ return a[0] === aba; })) return aba;
+  if (FN_ABA_PAI[v] && FN_ABA_PAI[v][aba]) return aba;
+  return FN_ABAS[v][0][0];
+}
+/* O botão «‹ Voltar» das páginas sem separador. */
+function fnVoltarA(aba, rotulo){
+  return fnBtn('‹ ' + rotulo, function(){ FN.aba.financas = aba; fnGuardar(); fnRender('financas'); }, 'small');
+}
 
 /* Finanças › Bancos: a página das ligações aos bancos (Open Banking e
    Trading 212) dentro do Farol, num iframe que cresce com o conteúdo. */
 window.fn_financas_bancos = function(corpo){
+  corpo.appendChild(h('div', { class: 'fn-barra' }, [fnVoltarA('iban', 'Contas bancárias'), h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, 'Ligações aos bancos (Open Banking) e à Trading 212')]));
   var f = h('iframe', { src: '/banco.html?embed=1', title: 'Ligações aos bancos', style: 'width:100%;border:0;min-height:600px;display:block;background:transparent' });
   corpo.appendChild(f);
 };
@@ -118,6 +132,8 @@ var FN_CSS =
   '.fn-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--accent);background:var(--accent-soft);border-radius:var(--radius);padding:10px 14px;margin-bottom:10px}' +
   '.fn-banner .g{flex:1;min-width:220px}' +
   '.fn-presa .fn-barra{gap:6px}' +
+  '.fn-faixa{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-left:3px solid var(--fn-out);background:var(--surface);border-radius:var(--radius);padding:7px 12px;margin:0 0 12px;font-size:.875rem}' +
+  '.fn-faixa .g{flex:1;min-width:220px}' +
   '.fn-presa > .fn-barra + .fn-barra{margin-top:6px}' +
   '.fn-selc{width:auto;max-width:160px;text-overflow:ellipsis}' +
   '.fn-selc.on,.fn-presa .fn-contas-btn.on{border-color:var(--accent);background:var(--accent-soft)}' +
@@ -713,14 +729,15 @@ function fnRender(qual){
     /* As contas correntes passaram a ser as contas partilhadas (um só
        separador, tudo no Splitwise). */
     if (v === 'financas' && FN.aba[v] === 'cc') { FN.aba[v] = 'partilhadas'; FN.ptVista = 'grupos'; }
-    var aba = FN.aba[v];
+    var aba = FN.aba[v] = fnAbaValida(v, FN.aba[v]);
+    var acesa = (FN_ABA_PAI[v] && FN_ABA_PAI[v][aba]) || aba;
     /* O area-tarefas.js põe a caixa dele no topo da secção; os separadores
        ficam sempre por cima dela. */
     if (sec.firstChild !== abas) sec.insertBefore(abas, sec.firstChild);
     if (abas.nextSibling !== corpo) sec.insertBefore(corpo, abas.nextSibling);
     clear(abas);
     FN_ABAS[v].forEach(function(a){
-      abas.appendChild(h('button', { type: 'button', role: 'tab', 'aria-selected': a[0] === aba ? 'true' : 'false', class: a[0] === aba ? 'on' : '',
+      abas.appendChild(h('button', { type: 'button', role: 'tab', 'aria-selected': a[0] === acesa ? 'true' : 'false', class: a[0] === acesa ? 'on' : '',
         onclick: function(){ FN.aba[v] = a[0]; fnGuardar(); fnRender(v); } }, a[1]));
     });
     sec.classList.toggle('fn-on', aba !== 'area');

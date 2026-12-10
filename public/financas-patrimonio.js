@@ -126,7 +126,9 @@ function fn_financas_iban(corpo){
   todas.sort(function(a, b){ return (b.ativo ? 1 : 0) - (a.ativo ? 1 : 0) || (ordem[a.tipo] || 9) - (ordem[b.tipo] || 9) || a.nome.localeCompare(b.nome, 'pt'); });
   var semIban = todas.filter(function(c){ return c.ativo && !c.iban && ['ordem','empresa','poupanca'].indexOf(c.tipo) >= 0; }).length;
   corpo.appendChild(h('div', { class: 'fn-barra' }, [h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, semIban ? semIban + ' conta' + (semIban > 1 ? 's' : '') + ' à ordem ou poupança ainda sem IBAN — usa «Editar» para o juntar.' : 'Todas as contas à ordem e poupança têm IBAN.'),
-    h('span', { class: 'fn-esp' }), fnBtn('+ Conta', function(){ fnContaJanela(); }, 'primary')]));
+    h('span', { class: 'fn-esp' }),
+    fnBtn('Ligações aos bancos', function(){ FN.aba.financas = 'bancos'; fnGuardar(); fnRender('financas'); }),
+    fnBtn('+ Conta', function(){ fnContaJanela(); }, 'primary')]));
   var grupos = [['Pessoais', todas.filter(function(c){ return c.pessoal; })], ['Empresas', todas.filter(function(c){ return !c.pessoal; })]];
   grupos.forEach(function(g){
     if (!g[1].length) return;
@@ -366,7 +368,7 @@ function fnCcBarra(corpo, d, extra){
       fnApi('/api/financas/cc/sincronizar', 'POST', {}).then(function(r){ fnAviso(r.lidas + ' despesas lidas.'); FN.cache = {}; fnRender('financas'); }, function(x){ if (b) b.disabled = false; fnErro(x); }); }) : null
   ].concat(extra || [])));
 }
-function fnCcKpis(corpo, d){
+function fnCcKpis(corpo, d, depois){
   var ps = d.pessoas.filter(function(p){ return p.ativo; });
   var kpis = [fnKpi('Devem-me', fnEur(d.a_receber), ps.filter(function(p){ return p.saldo > 0.005; }).length + ' pessoas', 'fn-good'),
     fnKpi('Devo eu', fnEur(d.a_pagar), ps.filter(function(p){ return p.saldo < -0.005; }).length + ' pessoas', d.a_pagar ? 'fn-bad' : ''),
@@ -378,7 +380,8 @@ function fnCcKpis(corpo, d){
   if (emp.length) kpis.push(fnKpi('Por apresentar', fnEur(apres),
     (receb > 0.005 ? fnEur(receb) + ' por receber · ' : '') + emp.map(function(p){ return p.nome; }).join(', '), apres > 0.005 ? 'fn-bad' : ''));
   corpo.appendChild(h('div', { class: 'fn-kpis' }, kpis));
-  if (emp.length) fnRepresQuadro(corpo);
+  FN.ccRepres = emp.length > 0;
+  if (emp.length && !depois) fnRepresQuadro(corpo);
 }
 
 /* O quadro das despesas de representação: por empresa e por quem pagou de
@@ -441,15 +444,14 @@ function fnCcGrupos(corpo){
        marcadas como por passar. */
     var cs = (d.contas || []).filter(function(c){ return c.ativo && (c.grupo || Math.abs(c.saldo) >= 0.01); });
     var passa = function(c, est){ return est === 'todas' || c.estado === est; };
-    fnCcBarra(corpo, d, [fnBtn('+ Grupo no Splitwise', function(){ fnGrupoNovoJanela(d); }, 'primary')]);
+    fnCcKpis(corpo, d, true);
     fnForaDoSplitwise(corpo);
-    fnCcKpis(corpo, d);
-    corpo.appendChild(h('div', { class: 'fn-barra', style: 'gap:8px;flex-wrap:wrap' }, [
-      fnSegFiltro('ccEstado', [['aberta', 'Em aberto'], ['saldada', 'Saldadas'], ['todas', 'Todas']], function(k){ return cs.filter(function(c){ return passa(c, k); }).length; })]));
     var vis = cs.filter(function(c){ return passa(c, FN.ccEstado); })
       .sort(function(a, b){ return Math.abs(b.saldo) - Math.abs(a.saldo) || (b.ultimo || '').localeCompare(a.ultimo || ''); });
     var linha = h('div', { class: 'fn-linha', style: 'align-items:flex-start' });
     var cartao = h('div', { class: 'card largo', style: 'padding:6px 10px' });
+    cartao.appendChild(h('header', null, [h('h3', null, 'Grupos'),
+      fnSegFiltro('ccEstado', [['aberta', 'Em aberto'], ['saldada', 'Saldadas'], ['todas', 'Todas']], function(k){ return cs.filter(function(c){ return passa(c, k); }).length; })]));
     var tb = h('tbody');
     vis.forEach(function(c){
       var ms = c.membros.filter(function(m){ return Math.abs(m.saldo) >= 0.01 || c.membros.length <= 4; });
@@ -466,7 +468,7 @@ function fnCcGrupos(corpo){
     else if (!vis.length) cartao.appendChild(fnVazio(FN.ccEstado === 'aberta' ? 'Nada em aberto.' : 'Nenhuma aqui.', 'Muda o filtro acima para ver as outras.'));
     else cartao.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:560px' }, [
       h('thead', null, [h('tr', null, [h('th', null, 'Grupo'), h('th', null, 'Quem deve o quê'), h('th', null, 'Último'), h('th', { class: 'r' }, 'Saldo')])]), tb])]));
-    cartao.appendChild(h('p', { class: 'fn-nota', style: 'padding:8px' }, 'Saldo positivo: devem-te. Negativo: deves tu. Cada pessoa ou empresa tem o seu grupo no Splitwise e o saldo é o de lá: o que partilhas, lanças à mão ou acertas aqui vai para lá.'));
+    cartao.appendChild(h('p', { class: 'fn-nota', style: 'padding:6px 8px 2px' }, 'Positivo: devem-te. Negativo: deves tu. O saldo é o do Splitwise.'));
     linha.appendChild(cartao);
     var painel = h('div', { class: 'card fn-painel' });
     var ab = cs.filter(function(c){ return c.id === FN.ccConta; })[0];
@@ -475,6 +477,9 @@ function fnCcGrupos(corpo){
     corpo.appendChild(linha);
     var esc = (d.contas || []).filter(function(c){ return !c.ativo; });
     if (esc.length) corpo.appendChild(h('p', { class: 'fn-nota' }, 'Escondidas: ' + esc.map(function(c){ return c.nome; }).join(', ') + '.'));
+    /* As despesas de representação vêm depois dos grupos: o número que
+       importa («por apresentar») já está lá em cima. */
+    if (FN.ccRepres) fnRepresQuadro(corpo);
   });
 }
 
@@ -1496,6 +1501,7 @@ function fn_financas_pessoas(corpo){
     var procura = h('input', { class: 'fn-in', type: 'search', placeholder: 'Procurar pessoa', value: FN.pesQ || '', style: 'max-width:240px' });
     procura.addEventListener('input', function(){ FN.pesQ = procura.value; clearTimeout(FN.pesT); FN.pesT = setTimeout(function(){ fnRender('financas'); setTimeout(function(){ var i = document.querySelector('#fnc-financas input[type=search]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); }, 250); });
     corpo.appendChild(h('div', { class: 'fn-barra' }, [
+      fnVoltarA('partilhadas', 'Contas partilhadas'),
       fnSegFiltro('pesVer', [['ativas', 'Ativas'], ['escondidas', 'Escondidas'], ['todas', 'Todas']], function(k){ return todas.filter(function(p){ return k === 'ativas' ? p.ativo : k === 'escondidas' ? !p.ativo : true; }).length; }),
       procura, h('span', { class: 'fn-esp' }), fnBtn('+ Pessoa', function(){ fnPessoaCcJanela(); }, 'primary')]));
     var linha = h('div', { class: 'fn-linha', style: 'align-items:flex-start' });
@@ -1917,7 +1923,21 @@ function fnLigacaoBem(ctxId){
    grupo (quem deve o quê) ou por despesa (cada conta partilhada). */
 window.fn_financas_partilhadas = function(corpo){
   FN.ptVista = FN.ptVista === 'despesas' ? 'despesas' : 'grupos';
-  corpo.appendChild(h('div', { class: 'fn-barra' }, [fnSegFiltro('ptVista', [['grupos', 'Por grupo'], ['despesas', 'Por despesa']])]));
+  /* Uma barra só: a vista à esquerda; à direita quando se leu o Splitwise,
+     as Pessoas, ler agora e o grupo novo. */
+  var info = h('span', { class: 'fn-muted', style: 'font-size:.75rem' });
+  var botoes = h('span', { class: 'fn-acoes', style: 'flex-wrap:nowrap' });
+  corpo.appendChild(h('div', { class: 'fn-barra' }, [fnSegFiltro('ptVista', [['grupos', 'Por grupo'], ['despesas', 'Por despesa']]),
+    h('span', { class: 'fn-esp' }), info, botoes]));
+  apiGestao('/api/financas/cc').then(function(d){
+    if (!info.isConnected) return;
+    info.textContent = d.splitwise ? 'Splitwise lido ' + (d.sync_em ? new Date(d.sync_em).toLocaleString('pt-PT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—') + ' · sozinho às 23:30' : 'Splitwise não ligado';
+    info.title = d.splitwise ? 'O Farol lê o Splitwise sozinho todos os dias às 23:30.' : 'Liga o Splitwise em Administração › Splitwise.';
+    botoes.appendChild(fnBtn('Pessoas', function(){ FN.aba.financas = 'pessoas'; fnGuardar(); fnRender('financas'); }, 'small'));
+    if (d.splitwise) botoes.appendChild(fnBtn('↻ Ler agora', function(e){ var b = e && e.target; if (b) b.disabled = true;
+      fnApi('/api/financas/cc/sincronizar', 'POST', {}).then(function(r){ fnAviso(r.lidas + ' despesas lidas.'); FN.cache = {}; fnRender('financas'); }, function(x){ if (b) b.disabled = false; fnErro(x); }); }, 'small'));
+    botoes.appendChild(fnBtn('+ Grupo', function(){ fnGrupoNovoJanela(d); }, 'primary small'));
+  }, function(){});
   var sub = h('div');
   corpo.appendChild(sub);
   if (FN.ptVista === 'despesas') fnPtDespesas(sub); else fnCcGrupos(sub);
@@ -1954,9 +1974,12 @@ function fnForaDoSplitwise(corpo){
     var ps = (r.pessoas || []).filter(function(p){ return p.ativo || p.n; });
     if (!ps.length) return;
     var n = ps.reduce(function(t, p){ return t + p.n; }, 0);
-    var card = h('div', { class: 'card largo', style: 'padding:6px 10px;border-left:3px solid var(--fn-out)' });
-    card.appendChild(h('header', null, [h('h3', null, 'Ainda fora do Splitwise'),
-      h('span', { class: 'mono' }, ps.length + (ps.length === 1 ? ' pessoa ou empresa' : ' pessoas ou empresas') + ' · ' + n + ' lançamentos')]));
+    /* Na página fica só uma linha de aviso; a tabela abre numa janela. */
+    var card = h('div');
+    cx.appendChild(h('div', { class: 'fn-faixa' }, [h('span', { class: 'fn-pill warn' }, 'Por passar'),
+      h('span', { class: 'g' }, [h('b', null, ps.length + (ps.length === 1 ? ' pessoa ou empresa' : ' pessoas ou empresas') + ' ainda fora do Splitwise'),
+        h('span', { class: 'fn-muted' }, ' · ' + n + ' lançamentos: ' + ps.map(function(p){ return p.nome; }).slice(0, 4).join(', ') + (ps.length > 4 ? '…' : ''))]),
+      fnBtn('Resolver', function(){ FN.foraJan = fnJanela('Ainda fora do Splitwise', [card], [], { largo: true }); }, 'small')]));
     card.appendChild(h('p', { class: 'fn-nota' }, 'Já não há contas só no Farol. Escolhe o grupo de cada um (o dele, criado agora, ou um que já exista) e carrega em «Passar»: cada lançamento antigo vai para lá — as contas partilhadas como despesas, os acertos do banco como pagamentos. Se já está acertado por fora (ou não vale a pena levar), carrega em «Saldar»: fecha a conta aqui, a zero, sem ir nada para o Splitwise.' +
       (r.email ? '' : ' Falta a variável SPLITWISE_EMAIL_MEMBROS no Railway para criar quem não está no Splitwise.')));
     var tb = h('tbody');
@@ -1989,7 +2012,7 @@ function fnForaDoSplitwise(corpo){
               var feitos = x.partilhas + x.pagamentos + x.despesas;
               fnAviso(p.nome + ' → ' + (x.grupo || 'Splitwise') + ': ' + feitos + ' lançados' + (x.existentes ? ', ' + x.existentes + ' já lá estavam' : '') +
                 (x.erros && x.erros.length ? '. Ficaram ' + x.erros.length + ' por passar: ' + x.erros.slice(0, 2).join('; ') : '.'));
-              FN.cache = {}; fnRender('financas');
+              if (FN.foraJan) FN.foraJan.fechar(); FN.cache = {}; fnRender('financas');
             }, function(e){ bt.disabled = false; bt.textContent = 'Passar'; return fnErro(e); });
           } }]);
       }, 'primary small');
@@ -2006,7 +2029,7 @@ function fnForaDoSplitwise(corpo){
         ], [{ txt: 'Saldar', pri: true, fn: function(){
           return fnApi('/api/financas/cc/pessoas/' + p.id + '/saldar', 'POST', { descricao: ds.value }).then(function(x){
             fnAviso(p.nome + ': conta saldada' + (x.acerto ? ' (acerto de ' + fnEur(x.acerto, true) + ')' : '') + '.');
-            FN.cache = {}; fnRender('financas');
+            if (FN.foraJan) FN.foraJan.fechar(); FN.cache = {}; fnRender('financas');
           }, fnErro);
         } }]);
       }, 'small') : h('span');
@@ -2020,6 +2043,5 @@ function fnForaDoSplitwise(corpo){
     });
     card.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:680px' }, [
       h('thead', null, [h('tr', null, [h('th', null, 'Pessoa ou empresa'), h('th', { class: 'r' }, 'Lançamentos'), h('th', { class: 'r' }, 'Saldo no Farol'), h('th', null, 'Vai para o grupo'), h('th', null, '')])]), tb])]));
-    cx.appendChild(card);
   }, function(){ /* sem isto, o resto do ecrã continua */ });
 }
