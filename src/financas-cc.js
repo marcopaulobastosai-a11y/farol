@@ -1064,6 +1064,19 @@ async function guardarPartilha(b) {
     }
     await query(`UPDATE fin_partilhas SET splitwise = COALESCE(splitwise, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [pid, JSON.stringify(g)]);
   }
+  /* O nome da despesa em cada grupo do Splitwise, quando nao e o da conta
+     partilhada (a fatura da MEO e uma; no grupo com a Monica chama-se
+     «Telemoveis Meninas»). */
+  if (b.nomes_splitwise && typeof b.nomes_splitwise === 'object') {
+    const atual = ((await all('SELECT splitwise FROM fin_partilhas WHERE id = $1', [pid]))[0] || {}).splitwise || {};
+    Object.keys(b.nomes_splitwise).forEach((k) => {
+      const nome = String(b.nomes_splitwise[k] || '').trim().slice(0, 120);
+      const v = Object.assign({}, atual[k] || {});
+      if (nome) v.nome = nome; else delete v.nome;
+      atual[k] = v;
+    });
+    await query('UPDATE fin_partilhas SET splitwise = $2::jsonb WHERE id = $1', [pid, JSON.stringify(atual)]);
+  }
   let sw = { criadas: 0, existentes: 0, atualizadas: 0, apagadas: 0, erros: [] };
   try { sw = await partilhaNoSplitwise(pid); } catch (e) { sw.erros.push(e.message); }
   return { id: pid, minha, outros: cent(total - minha), total, pessoas: linhas.length, splitwise: sw };
@@ -1109,15 +1122,30 @@ async function partilhaNoSplitwise(pid) {
   const totalLinhas = cent(ls.reduce((t, l) => t + Number(l.valor), 0));
   const outrasFora = cent(Number(f.total) - Number(f.minha) - totalLinhas);
   const inteira = contas.length === 1 && Math.abs(outrasFora) < 0.005;
+  /* Repartida por varios grupos: num grupo com uma pessoa so, a despesa leva
+     tambem a parte do Marco quando ele fica com o mesmo que ela (meias), para
+     se ler la como as outras («pagaste 23,34 € · emprestaste 11,67 €»). A
+     parte do Marco chega para os grupos mais pequenos primeiro; o que nao
+     chegar para meias fica fora, como antes. */
+  const minhaPor = {};
+  if (!inteira) {
+    let resta = cent(f.minha);
+    contas.filter((c) => c.linhas.length === 1).sort((a, b) => Number(a.linhas[0].valor) - Number(b.linhas[0].valor) || a.conta_id - b.conta_id)
+      .forEach((c) => {
+        const v = cent(c.linhas[0].valor);
+        if (v > 0 && resta - v >= -0.005) { minhaPor[c.conta_id] = v; resta = cent(resta - v); }
+      });
+  }
   const somaD = (iso, n) => somaDias(iso, n);
   for (const c of contas) {
-    const custo = inteira ? cent(f.total) : cent(c.linhas.reduce((t, l) => t + Number(l.valor), 0));
-    const minhaAqui = inteira ? cent(f.minha) : 0;
+    const minhaAqui = inteira ? cent(f.minha) : (minhaPor[c.conta_id] || 0);
+    const custo = inteira ? cent(f.total) : cent(c.linhas.reduce((t, l) => t + Number(l.valor), 0) + minhaAqui);
     const users = [{ id: eu, paid: custo, owed: minhaAqui }].concat(c.linhas.map((l) => ({ id: Number(l.splitwise_id), paid: 0, owed: cent(l.valor) })));
-    const assinatura = JSON.stringify([c.grupo, f.descricao, f.data, custo, users.map((u) => [u.id, u.owed]).sort((a, b) => a[0] - b[0])]);
     const ja = guardado[c.conta_id];
+    const nome = (ja && ja.nome) || f.descricao;
+    const assinatura = JSON.stringify([c.grupo, nome, f.data, custo, users.map((u) => [u.id, u.owed]).sort((a, b) => a[0] - b[0])]);
     if (ja && ja.assinatura === assinatura) continue;
-    const corpo = { cost: custo.toFixed(2), description: String(f.descricao).slice(0, 120), date: f.data + 'T12:00:00Z', currency_code: 'EUR', group_id: c.grupo,
+    const corpo = { cost: custo.toFixed(2), description: String(nome).slice(0, 120), date: f.data + 'T12:00:00Z', currency_code: 'EUR', group_id: c.grupo,
       details: 'Conta partilhada no Farol' };
     users.forEach((u, i) => {
       corpo['users__' + i + '__user_id'] = u.id;
@@ -1153,14 +1181,14 @@ async function partilhaNoSplitwise(pid) {
         return quem.every((q) => nela.indexOf(q) >= 0);
       });
       if (igual) {
-        guardado[c.conta_id] = { expense_id: Number(igual.id), criada: false, assinatura, descricao: igual.description, data: String(igual.date || '').slice(0, 10) };
+        guardado[c.conta_id] = Object.assign({}, ja, { expense_id: Number(igual.id), criada: false, assinatura, descricao: igual.description, data: String(igual.date || '').slice(0, 10) });
         out.existentes++;
         continue;
       }
       const r = await splitwise.pedir('/create_expense', { metodo: 'POST', corpo });
       const feita = (r && r.expenses && r.expenses[0]) || null;
       if (!feita) throw new Error('O Splitwise não devolveu a despesa criada.');
-      guardado[c.conta_id] = { expense_id: Number(feita.id), criada: true, assinatura };
+      guardado[c.conta_id] = Object.assign({}, ja, { expense_id: Number(feita.id), criada: true, assinatura });
       out.criadas++;
     } catch (e) {
       out.erros.push(c.conta + ': ' + e.message);
@@ -1263,7 +1291,7 @@ async function listarPartilhas(filtro) {
       estado: l.splitwise ? 'splitwise' : l.pago >= l.valor - 0.005 ? 'pago' : l.pago > 0.005 ? 'parcial' : 'por receber'
     }));
     const sw = (f.splitwise && typeof f.splitwise === 'object') ? f.splitwise : {};
-    ls.forEach((l) => { const s = sw[l.conta_id]; if (s) l.splitwise_despesa = { id: s.expense_id, criada: s.criada }; });
+    ls.forEach((l) => { const s = sw[l.conta_id]; if (s) { l.splitwise_despesa = { id: s.expense_id, criada: s.criada }; if (s.nome) l.nome_splitwise = s.nome; } });
     const mIds = [...new Set(ps.map((p) => p.movimento_id))];
     const minhaParte = ps.find((p) => !p.pessoa_id);
     return {
