@@ -677,6 +677,10 @@ const CRIAR = {
       await query('INSERT INTO event_people (event_id, person_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',
         [rows[0].id, Number(pid)]);
     }
+    /* Todos os eventos vao para o Google de quem vai (12 dez 2026). Um Google
+       em baixo nao impede a triagem: a passagem seguinte volta a tentar. */
+    try { await require('./google').espelhar(rows[0].id); }
+    catch (err) { console.warn('[farol] copias Google:', err.message); }
     return rows[0].id;
   },
 

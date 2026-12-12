@@ -275,10 +275,48 @@ async function sincronizarTodas() {
   let contas = [];
   try { contas = await all('SELECT person_id FROM google_contas'); }
   catch (err) { return; }   /* base ainda sem a tabela: o arranque trata disso */
+  /* Primeiro levar o Farol ao Google, depois ler: as copias acabadas de
+     pôr ficam logo conhecidas e não voltam como eventos do Google. */
+  try { await reconciliar(); }
+  catch (err) { console.warn('[farol] cópias Google em falta:', err.message); }
   for (const c of contas) {
     try { await sincronizar(c.person_id); }
     catch (err) { console.warn('[farol] calendário Google:', err.message); }
   }
+}
+
+/* Todos os eventos da Agenda vão para o Google de cada pessoa que vai (12 dez
+   2026). O espelhar corre quando se grava na janela; isto apanha o resto: os
+   eventos criados por outros caminhos (caixa de entrada, captura, rotinas),
+   os que já existiam, e quem ligou o Google ou deu licença de escrita depois.
+   Procura eventos do Farol, de há 30 dias em diante (e os anuais), em que
+   alguém que vai tem licença para escrever e ainda não tem a cópia. */
+const RECONCILIAR_MAX = 150;   /* por passagem, para não esgotar a quota */
+async function reconciliar() {
+  if (!configurado()) return { feitos: 0 };
+  const ids = (await all(
+    `SELECT DISTINCT e.id, e.day
+       FROM events e
+       JOIN event_people ep ON ep.event_id = e.id
+       JOIN google_contas g ON g.person_id = ep.person_id
+      WHERE e.origin = 'real' AND e.no_google
+        AND NOT COALESCE(e.nao_util, FALSE)
+        AND (e.day >= CURRENT_DATE - 30 OR e.ends_on >= CURRENT_DATE OR e.repete = 'anual')
+        AND (g.escopos ~ 'auth/calendar\\.events' OR g.escopos ~ 'auth/calendar(\\s|$)')
+        AND NOT EXISTS (SELECT 1 FROM event_google eg
+                         WHERE eg.event_id = e.id AND eg.person_id = ep.person_id)
+      ORDER BY e.day
+      LIMIT $1`, [RECONCILIAR_MAX])).map((r) => r.id);
+  let feitos = 0;
+  for (const id of ids) {
+    try {
+      const r = await espelhar(id);
+      feitos += r.copiados.length;
+      if (r.falhas.length) console.warn('[farol] cópia Google do evento ' + id + ':', r.falhas.join(' · '));
+    } catch (err) { console.warn('[farol] cópia Google do evento ' + id + ':', err.message); }
+  }
+  if (ids.length) console.log('[farol] Google: ' + ids.length + ' evento(s) do Farol levados, ' + feitos + ' cópia(s)');
+  return { eventos: ids.length, feitos };
 }
 
 async function arrancar() {
@@ -538,6 +576,8 @@ function instalar(app) {
     try {
       const pessoa = Number((req.body || {}).pessoa);
       if (Number.isInteger(pessoa)) {
+        /* Antes de ler, levar os eventos do Farol que faltam no Google. */
+        await reconciliar().catch((err) => console.warn('[farol] cópias Google em falta:', err.message));
         const r = await sincronizar(pessoa);
         return res.json(Object.assign({ ok: true }, r, await estadoDe(pessoa)));
       }
@@ -575,4 +615,4 @@ function instalar(app) {
 }
 
 module.exports = { instalar, arrancar, estadoDe, sincronizar, sincronizarTodas, paraFarol, configurado,
-  espelhar, apagarCopias, corpoGoogle, podeEscrever };
+  espelhar, apagarCopias, corpoGoogle, podeEscrever, reconciliar };
