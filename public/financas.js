@@ -140,6 +140,8 @@ var FN_CSS =
   '.fn-sugbtn{border-color:var(--accent);background:var(--accent-soft);display:inline-flex;align-items:center;gap:4px}' +
   '.fn-sugbtn .fn-sugn{background:var(--accent);color:var(--surface,#fff);border-radius:999px;padding:0 7px;font-size:.75rem;font-weight:600;line-height:1.5}' +
   '.fn-suglista{max-height:58vh;overflow:auto}' +
+  '.fn-sugdq .fn-dq{white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis}' +
+  '.fn-sugdq .fn-dq.vazio{opacity:.75}' +
   '.fn-sugli{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line)}' +
   '.fn-sugli > input{flex:none}' +
   '.fn-sugdir{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:none;max-width:62%}' +

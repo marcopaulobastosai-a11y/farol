@@ -842,7 +842,7 @@ function fnEscolhaPessoas(atuais, aoMudar){
 }
 /* A mesma janela da catalogacao dos documentos, agora com varias pessoas:
    carrega-se em quem for e grava-se (num movimento ou em varios). */
-function fnEscolherPessoa(ids, atuais){
+function fnEscolherPessoa(ids, atuais, depois){
   if (typeof ibEstilo === 'function') ibEstilo();
   var dlg = h('dialog', { class: 'ib-dlg' });
   var fechar = function(){ try { dlg.close(); } catch (e) {} if (dlg.parentNode) dlg.parentNode.removeChild(dlg); };
@@ -851,7 +851,8 @@ function fnEscolherPessoa(ids, atuais){
       : fnApi('/api/financas/movimentos/lote', 'POST', { ids: ids, person_ids: pids });
     q.then(function(){
       fechar();
-      if (ids.length === 1) fnMovAtualizar(ids[0]);
+      if (depois) depois(pids);
+      else if (ids.length === 1) fnMovAtualizar(ids[0]);
       else { FN.mov.sel = {}; fnAviso(ids.length + (pids.length ? ' movimentos de ' + pids.map(fnPessoaNome).join(', ') + '.' : ' movimentos sem pessoa.')); fnMudou(); }
     }, fnErro);
   };
@@ -2187,7 +2188,7 @@ function fnSugestoesJanela(aba){
         [a[1] + ' ', h('span', { class: 'fn-muted' }, String(a[2]))]));
     });
   };
-  var baixa = function(qual, n){ abas.forEach(function(a){ if (a[0] === qual) a[2] = Math.max(0, a[2] - (n || 1)); }); pintarAbas(); mexeu = true; };
+  var baixa = function(qual, n){ abas.forEach(function(a){ if (a[0] === qual) a[2] = Math.max(0, a[2] - (n === undefined ? 1 : n)); }); pintarAbas(); mexeu = true; };
   var desenhar = function(){
     clear(area);
     if (aba === 'cat') fnSugCategorias(area, baixa);
@@ -2281,9 +2282,21 @@ function fnSugCategorias(area, baixa){
       var c = fnConta(m.conta_id);
       m._sel = fnSelCategorias(m.ia_categoria_id, '— escolhe —');
       m._sel.value = String(m.ia_categoria_id);
-      m._sel.style.maxWidth = '230px';
+      m._sel.style.maxWidth = '210px';
+      /* De quem do agregado é a despesa: ajuda a escolher a categoria
+         (a semanada da Maria, o ginásio da Sofia). Grava logo. */
+      var dq = h('span', { class: 'fn-sugdq' });
+      var pintarDq = function(){
+        clear(dq);
+        var b = fnDeQuem(m);
+        b.addEventListener('click', function(){ fnEscolherPessoa([m.id], fnIdsPessoas(m), function(pids){
+          m.person_ids = pids; m.pessoas_nomes = pids.map(fnPessoaNome); pintarDq(); baixa('cat', 0);
+          fnAviso(pids.length ? 'De ' + pids.map(fnPessoaNome).join(', ') + '.' : 'Sem pessoa.'); }); });
+        dq.appendChild(b);
+      };
+      pintarDq();
       return [fnSugCab(m.titulo || m.descricao, m.valor, fnData(m.data) + ' · ' + (c ? c.nome : '') + (m.titulo && m.titulo !== m.descricao ? ' · ' + m.descricao : '')),
-        h('div', { class: 'fn-sugdir' }, [
+        h('div', { class: 'fn-sugdir' }, [dq,
           h('span', { class: 'fn-pill ai', title: 'Confiança da sugestão' }, '✦ ' + Math.round((m.ia_confianca || 0) * 100) + '%'), m._sel,
           fnBtn('Aceitar', function(){ aceitar([m]).then(function(ok){ if (ok !== false) tirar(); }, fnErro); }, 'primary small'),
           fnBtn('Recusar', function(){ recusar([m]).then(tirar, fnErro); }, 'small')])];
