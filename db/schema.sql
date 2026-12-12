@@ -1495,3 +1495,21 @@ UPDATE email_envios e
                    ORDER BY c.completed_at LIMIT 1)
  WHERE EXISTS (SELECT 1 FROM tasks c
                 WHERE c.series_id = e.task_id AND c.completed_at >= e.created_at);
+
+-- Agenda -> Google de cada pessoa (12 dez 2026, pedido do Marco): todos os
+-- eventos da Agenda vao para o calendario Google de cada pessoa que vai.
+-- Por omissao um evento novo vai; os que ja existiam passam a ir, uma vez.
+-- A copia continua a poder ser tirada a um evento na janela dele.
+ALTER TABLE events ALTER COLUMN no_google SET DEFAULT TRUE;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM settings WHERE key = 'eventos_todos_no_google') THEN
+    RETURN;
+  END IF;
+  UPDATE events SET no_google = TRUE WHERE origin = 'real' AND NOT no_google;
+  INSERT INTO settings (key, value)
+  VALUES ('eventos_todos_no_google', now()::text)
+  ON CONFLICT (key) DO NOTHING;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING '[farol] nao foi possivel marcar os eventos para o Google: %', SQLERRM;
+END $$;
