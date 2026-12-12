@@ -2200,6 +2200,7 @@ function fnSugestoesJanela(aba){
   var j = fnJanela('✦ Sugestões', [h('p', { class: 'fn-nota', style: 'margin-top:0' }, 'O que o Farol acha destes movimentos. Aceita ou recusa uma a uma, ou escolhe várias e decide de uma vez. O que recusares não volta a aparecer.'), seg, area], [], { largo: true });
   /* Ao fechar (seja como for), a lista por baixo volta a ler-se se alguma
      coisa mudou. */
+  j.mod.classList.add('fn-sugmod');
   var obs = new MutationObserver(function(){ if (j.ov.isConnected) return; obs.disconnect(); if (mexeu) fnMudou(); });
   obs.observe(document.body, { childList: true });
 }

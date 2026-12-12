@@ -144,8 +144,10 @@ var FN_CSS =
   '.fn-sugdq .fn-dq.vazio{opacity:.75}' +
   '.fn-sugli{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--line)}' +
   '.fn-sugli > input{flex:none}' +
-  '.fn-sugdir{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:none;max-width:62%}' +
-  '@media (max-width:700px){.fn-sugli{flex-wrap:wrap}.fn-sugdir{max-width:100%;justify-content:flex-start;padding-left:24px}}' +
+  '.fn-mod.fn-sugmod,.fn-mod.largo.fn-sugmod{width:min(1120px,96vw);max-width:96vw}' +
+  '.fn-sugdir{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;justify-content:flex-end;flex:none}' +
+  '.fn-sugli > div:nth-child(2){min-width:200px}' +
+  '@media (max-width:900px){.fn-sugli{flex-wrap:wrap}.fn-sugdir{flex-wrap:wrap;max-width:100%;justify-content:flex-start;padding-left:24px}}' +
   '.fn-vazio{padding:28px 18px;text-align:center;color:var(--muted);display:flex;flex-direction:column;gap:10px;align-items:center}' +
   '.fn-vazio b{color:var(--ink);font-size:1rem}' +
   '.fn-graf{width:100%;display:block}' +
