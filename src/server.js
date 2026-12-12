@@ -943,6 +943,8 @@ require('./captar').instalar(app);
 require('./emergencia').instalar(app, { tarefas });
 /* Os presentes: Transversal > Presentes (23 nov 2026), em vez da Gift List. */
 require('./presentes').instalar(app, { tarefas });
+/* Curiosidades: Transversal > Curiosidades (12 dez 2026), links e sitios para ver mais tarde. */
+require('./curiosidades').instalar(app);
 
 // Entrada do OneDrive: o rasto da rotina que esvazia a pasta 00_Entrada.
 require('./onedrive').instalar(app, { tarefas });
