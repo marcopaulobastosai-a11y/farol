@@ -410,7 +410,11 @@ function evJanela(ev, opts){
   /* Feriado: o dia passa a nao util e a Agenda pinta-o de cinzento. */
   var lNU = el('label', 'evj-chk'); var cNU = el('input'); cNU.type = 'checkbox';
   lNU.appendChild(cNU); lNU.appendChild(document.createTextNode('Feriado (dia não útil)'));
-  lin0.appendChild(lDia); lin0.appendChild(lConf); lin0.appendChild(lRep); lin0.appendChild(lNU);
+  /* Juntar nas Financas as despesas e receitas deste evento (o casamento,
+     as ferias): os movimentos ligam-se a ele e ha o apanhado. */
+  var lFin = el('label', 'evj-chk'); var cFin = el('input'); cFin.type = 'checkbox';
+  lFin.appendChild(cFin); lFin.appendChild(document.createTextNode('Juntar despesas e receitas nas Finanças'));
+  lin0.appendChild(lDia); lin0.appendChild(lConf); lin0.appendChild(lRep); lin0.appendChild(lNU); lin0.appendChild(lFin);
   sQ.appendChild(lin0);
 
   var g1 = el('div', 'evj-g3');
@@ -437,6 +441,24 @@ function evJanela(ev, opts){
   cConf.checked = Boolean(e.tentative);
   cRep.checked = e.repete === 'anual';
   cNU.checked = Boolean(e.nao_util);
+  cFin.checked = Boolean(e.financas);
+  /* O apanhado do que ja esta ligado a este evento. */
+  if (!novo && e.id) {
+    var dFin = el('div', 'evj-dica');
+    sQ.appendChild(dFin);
+    fetch('/api/financas/eventos', { credentials: 'same-origin' }).then(function(r){ return r.ok ? r.json() : null; }).then(function(r){
+      var x = r && (r.eventos || []).filter(function(v){ return v.id === e.id; })[0];
+      if (!x || !x.n) return;
+      var eur = function(v){ return v.toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; };
+      dFin.textContent = 'Nas Finanças: ' + x.n + ' movimentos · gasto ' + eur(x.despesas) + (x.receitas ? ' · recebido ' + eur(x.receitas) : '') + ' · saldo ' + eur(x.saldo) + '. ';
+      var a = el('a', null, 'Ver movimentos');
+      a.href = '#'; a.addEventListener('click', function(ev){ ev.preventDefault();
+        if (window.FN) { FN.aba.financas = 'movimentos'; FN.mov.evento = String(e.id); FN.mov.eventoNome = e.title; FN.mov.periodo = 'tudo'; FN.mov.estado = ''; }
+        evjFechar();
+        if (window.show) show('financas'); if (window.fnRender) fnRender('financas'); });
+      dFin.appendChild(a);
+    }, function(){});
+  }
   if (e.duration_min){
     var ex = EVJ_DURACOES.filter(function(o){ return o[0] === String(e.duration_min); })[0];
     if (ex) sDur.value = ex[0];
@@ -705,6 +727,7 @@ function evJanela(ev, opts){
       tentative: cConf.checked,
       repete: cRep.checked ? 'anual' : null,
       nao_util: cNU.checked,
+      financas: cFin.checked,
       no_google: cG.checked,
       detail: iN.value.trim() || null
     };

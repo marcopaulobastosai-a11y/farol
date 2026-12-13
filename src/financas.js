@@ -923,7 +923,7 @@ async function detalharMovimentos(ids, B, sug) {
     `SELECT m.id, m.conta_id, to_char(m.data,'YYYY-MM-DD') AS data, m.descricao, m.titulo, m.entidade, m.valor, m.saldo, m.categoria_id, m.categoria_fonte,
             m.repres_empresa_id, m.repres_estado, rep.nome AS repres_empresa, (ct.empresa_id IS NOT NULL AND ct.empresa_id = m.repres_empresa_id) AS repres_cartao,
             m.context_id, m.person_id, m.expense_id, m.ia_categoria_id, m.ia_confianca, m.ia_fonte, m.nota, m.origem,
-            m.project_id, pj.name AS projeto,
+            m.project_id, pj.name AS projeto, m.event_id, ev.title AS evento, to_char(ev.day,'YYYY-MM-DD') AS evento_dia,
             m.par_id, pm.conta_id AS par_conta_id, to_char(pm.data,'YYYY-MM-DD') AS par_data, m.par_grupo,
             /* Os outros da mesma transferencia: com tres ou mais, e preciso
                mostra-los todos, nao so «o outro lado». */
@@ -960,6 +960,7 @@ async function detalharMovimentos(ids, B, sug) {
        LEFT JOIN fin_cc_pessoas ccp ON ccp.id = ccm.pessoa_id
        LEFT JOIN fin_cc_contas ccc ON ccc.id = ccm.conta_id
        LEFT JOIN projects pj ON pj.id = m.project_id
+       LEFT JOIN events ev ON ev.id = m.event_id
        LEFT JOIN fin_movimentos pm ON pm.id = m.par_id
        LEFT JOIN people pe ON pe.id = m.person_id
       WHERE m.id = ANY($1::int[])`, [ids]);
@@ -1487,6 +1488,33 @@ function instalar(app) {
   app.get('/api/financas/analise', async (req, res) => {
     try { res.json(await analise(mesQ(req.query), f(req.query))); } catch (e) { falha(res, e, 'a análise'); }
   });
+  /* Os eventos da Agenda marcados para juntar despesas e receitas, com o
+     apanhado de cada um: o que se gastou, o que entrou, por categoria. */
+  app.get('/api/financas/eventos', async (req, res) => {
+    try {
+      const B = await base();
+      const evs = await all(`SELECT e.id, e.title, to_char(e.day,'YYYY-MM-DD') AS day, to_char(e.ends_on,'YYYY-MM-DD') AS ends_on, e.financas
+                               FROM events e WHERE e.origin = 'real' AND (e.financas OR EXISTS (SELECT 1 FROM fin_movimentos m WHERE m.event_id = e.id))
+                              ORDER BY e.day DESC`);
+      const ms = evs.length ? await all(`SELECT event_id, valor, categoria_id FROM fin_movimentos WHERE event_id = ANY($1::int[])`, [evs.map((e) => e.id)]) : [];
+      const out = evs.map((e) => {
+        const meus = ms.filter((m) => m.event_id === e.id);
+        let despesas = 0, receitas = 0; const porCat = {};
+        meus.forEach((m) => {
+          const v = Number(m.valor), nat = natureza(m, B);
+          if (nat === 'transferencia' || nat === 'financiamento') return;
+          if (v < 0) despesas -= v; else receitas += v;
+          const c = B.catPor[m.categoria_id];
+          const k = c ? c.grupo + ' › ' + c.nome : 'Sem categoria';
+          porCat[k] = (porCat[k] || 0) + v;
+        });
+        return { id: e.id, title: e.title, day: e.day, ends_on: e.ends_on, financas: e.financas, n: meus.length,
+          despesas: cent(despesas), receitas: cent(receitas), saldo: cent(receitas - despesas),
+          categorias: Object.keys(porCat).map((k) => ({ nome: k, valor: cent(porCat[k]) })).sort((a, b) => a.valor - b.valor) };
+      });
+      res.json({ eventos: out });
+    } catch (e) { falha(res, e, 'os eventos'); }
+  });
   app.get('/api/financas/orcamentos', async (req, res) => {
     /* Sem mes pedido, o ciclo em que hoje cai (a partir do dia 25 ja e o do mes seguinte). */
     const ym = /^\d{4}-\d{2}$/.test(req.query.mes || '') ? req.query.mes : cicloDe(hojeIso());
@@ -1654,6 +1682,7 @@ function instalar(app) {
         else if (q.categoria) add('m.categoria_id = ?', Number(q.categoria));
       }
       if (q.projeto && !soEstes.length) add('m.project_id = ?', Number(q.projeto));
+      if (q.evento && !soEstes.length) add('m.event_id = ?', Number(q.evento));
       if (q.pessoa && !soEstes.length) add('? = ANY(m.person_ids)', Number(q.pessoa));
       /* Credor ou devedor: tudo o que liga este movimento a uma conta corrente
          - a parte que lhe cabe numa conta dividida, o acerto que a saldou, ou
@@ -1790,7 +1819,7 @@ function instalar(app) {
         set('categoria_fonte', !cat ? null : (b.aceite ? 'ia-aceite' : (m.ia_categoria_id && m.ia_categoria_id !== Number(cat) ? 'tu-corrigiu' : 'tu')));
         sets.push('categoria_em = now()');
       }
-      ['context_id', 'nota', 'expense_id', 'data', 'descricao', 'titulo', 'entidade', 'project_id', 'para_conta_id', 'repres_empresa_id', 'repres_estado'].forEach((k) => { if (b[k] !== undefined) set(k, b[k] === '' ? null : b[k]); });
+      ['context_id', 'nota', 'expense_id', 'data', 'descricao', 'titulo', 'entidade', 'project_id', 'event_id', 'para_conta_id', 'repres_empresa_id', 'repres_estado'].forEach((k) => { if (b[k] !== undefined) set(k, b[k] === '' ? null : b[k]); });
       /* De quem: uma ou varias pessoas (person_id fica com a primeira). */
       if (b.person_ids !== undefined || b.person_id !== undefined) {
         const ps = b.person_ids !== undefined ? [...new Set((b.person_ids || []).map(Number).filter(Boolean))] : (b.person_id ? [Number(b.person_id)] : []);
@@ -1844,6 +1873,7 @@ function instalar(app) {
       if (b.categoria_id !== undefined) { vals.push(b.categoria_id || null); sets.push('categoria_id = $' + vals.length, "categoria_fonte = 'tu'", 'categoria_em = now()'); }
       if (b.context_id !== undefined) { vals.push(b.context_id || null); sets.push('context_id = $' + vals.length); }
       if (b.project_id !== undefined) { vals.push(b.project_id || null); sets.push('project_id = $' + vals.length); }
+      if (b.event_id !== undefined) { vals.push(b.event_id || null); sets.push('event_id = $' + vals.length); }
       if (b.person_ids !== undefined || b.person_id !== undefined) {
         const ps = b.person_ids !== undefined ? [...new Set((b.person_ids || []).map(Number).filter(Boolean))] : (b.person_id ? [Number(b.person_id)] : []);
         vals.push(ps.length ? ps : null); sets.push('person_ids = $' + vals.length);

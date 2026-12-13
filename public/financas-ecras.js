@@ -219,6 +219,9 @@ function fn_financas_movimentos(corpo){
     if (FN.mov.pessoa) f.appendChild(h('span', { class: 'fn-pill tr', style: 'display:inline-flex;align-items:center;gap:6px;padding:4px 10px' }, [
       'Pessoa: ' + (fnPessoaNome(FN.mov.pessoa) || FN.mov.pessoa),
       h('button', { type: 'button', class: 'btn small', 'aria-label': 'Tirar o filtro da pessoa', style: 'padding:0 6px;min-height:0', onclick: function(){ FN.mov.pessoa = ''; mudar(); } }, '×')]));
+    if (FN.mov.evento) f.appendChild(h('span', { class: 'fn-pill tr', style: 'display:inline-flex;align-items:center;gap:6px;padding:4px 10px' }, [
+      'Evento: ' + (FN.mov.eventoNome || FN.mov.evento),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': 'Tirar o filtro do evento', style: 'padding:0 6px;min-height:0', onclick: function(){ FN.mov.evento = ''; FN.mov.eventoNome = ''; mudar(); } }, '×')]));
     if (FN.mov.projeto) f.appendChild(h('span', { class: 'fn-pill tr', style: 'display:inline-flex;align-items:center;gap:6px;padding:4px 10px' }, [
       'Projeto: ' + (fnProjetoNome(FN.mov.projeto) || FN.mov.projeto),
       h('button', { type: 'button', class: 'btn small', 'aria-label': 'Tirar o filtro do projeto', style: 'padding:0 6px;min-height:0', onclick: function(){ FN.mov.projeto = ''; mudar(); } }, '×')]));
@@ -313,7 +316,7 @@ function fnTopos(){
 var FN_MOV_PAG = 200;
 function fnMovQs(){
   var per = fnPeriodoMov();
-  return fnQs({ id: FN.mov.so || '', estado: FN.mov.estado, sinal: FN.mov.sinal || '', cc_pessoa: FN.mov.cc || '', conta: FN.mov.conta, categoria: FN.mov.categoria, projeto: FN.mov.projeto || '', pessoa: FN.mov.pessoa || '', q: FN.mov.q, de: per.de, ate: per.ate, ambito: FN.ambito, area: FN.area });
+  return fnQs({ id: FN.mov.so || '', estado: FN.mov.estado, sinal: FN.mov.sinal || '', cc_pessoa: FN.mov.cc || '', conta: FN.mov.conta, categoria: FN.mov.categoria, projeto: FN.mov.projeto || '', evento: FN.mov.evento || '', pessoa: FN.mov.pessoa || '', q: FN.mov.q, de: per.de, ate: per.ate, ambito: FN.ambito, area: FN.area });
 }
 /* A lista dos projetos, para pôr um movimento num (o casamento, a casa nova).
    Os programas ficam de fora: guardam projetos, não movimentos. */
@@ -337,6 +340,23 @@ function fnSelProjetos(valor, vazio){
   abertos.forEach(function(p){ s.appendChild(h('option', { value: p.id }, p.name)); });
   if (fechados.length) s.appendChild(h('optgroup', { label: 'Fechados' }, fechados.map(function(p){ return h('option', { value: p.id }, p.name); })));
   if (valor) s.value = String(valor);
+  return s;
+}
+/* Os eventos da Agenda que juntam despesas e receitas (marcados no evento).
+   A lista lê-se uma vez; a caixa enche-se quando chegar. */
+function fnSelEventos(valor, vazio){
+  var s = h('select', { class: 'fn-sel' }, [h('option', { value: '' }, vazio || '— sem evento —')]);
+  var encher = function(evs){
+    var hoje = fnHoje();
+    var vivos = evs.filter(function(e){ return e.financas || String(e.id) === String(valor); });
+    var prox = vivos.filter(function(e){ return (e.ends_on || e.day) >= hoje; }), pass = vivos.filter(function(e){ return (e.ends_on || e.day) < hoje; });
+    var op = function(e){ return h('option', { value: e.id }, e.title + ' · ' + fnData(e.day)); };
+    if (prox.length) s.appendChild(h('optgroup', { label: 'A chegar' }, prox.map(op)));
+    if (pass.length) s.appendChild(h('optgroup', { label: 'Já passaram' }, pass.map(op)));
+    if (!vivos.length) s.appendChild(h('option', { value: '', disabled: true }, 'Nenhum evento marcado — na Agenda, abre o evento e marca «Juntar despesas e receitas»'));
+    if (valor) s.value = String(valor);
+  };
+  apiGestao('/api/financas/eventos').then(function(r){ encher(r.eventos || []); }, function(){});
   return s;
 }
 function fnMovLista(zona){
@@ -759,6 +779,7 @@ function fnLinhaMov(m, aoMarcar){
     lig.push(h('span', { class: 'fn-pill tr', title: 'Transferência entre contas · o outro lado ainda não está no Farol' }, (m.valor < 0 ? '→ para ' : '← de ') + (dc ? dc.nome : 'outra conta')));
   }
   if (m.project_id) lig.push(h('span', { class: 'fn-pill', title: 'Projeto: ' + (m.projeto || '') }, 'projeto · ' + (m.projeto || fnProjetoNome(m.project_id))));
+  if (m.event_id) lig.push(h('span', { class: 'fn-pill tr', title: 'Evento: ' + (m.evento || '') + (m.evento_dia ? ' · ' + fnData(m.evento_dia) : '') }, 'evento · ' + (m.evento || '').slice(0, 24)));
   if (m.cc_pessoa) lig.push(h('span', { class: 'fn-pill tr' }, (m.cc_origem === 'reembolso' ? 'reembolso · ' : 'c/c · ') + m.cc_pessoa));
   var outros = (m.partes || []).filter(function(p){ return p.pessoa_id; });
   /* Despesa de representação: diz-se em que pé está, que é o que interessa
@@ -942,6 +963,7 @@ function fnLoteFolha(ids, ms, limpar){
   var sc = fnLoteSel(fnSelCategorias(''), '— sem categoria —');
   var sa = fnLoteSel(fnSelAreas(''), '— sem área —');
   var spj = fnLoteSel(fnSelProjetos(''), '— sem projeto —');
+  var sev = fnLoteSel(fnSelEventos(''), '— sem evento —');
   var mexeuP = false;
   var spe = fnEscolhaPessoas([], function(){ mexeuP = true; });
   spe.style.gridTemplateColumns = 'repeat(auto-fill,minmax(150px,1fr))';
@@ -1013,7 +1035,7 @@ function fnLoteFolha(ids, ms, limpar){
       'De onde são: o restaurante, a empresa, quem prestou o serviço. Ficam todos com a mesma.'),
     h('label', { class: 'fn-check', style: 'margin:0 0 8px' }, [sentLimpar,
       h('span', null, 'Limpar a entidade')]),
-    fnCampo('Categoria', sc), fnCampo('Área', sa), fnCampo('Projeto', spj),
+    fnCampo('Categoria', sc), fnCampo('Área', sa), fnCampo('Projeto', spj), fnCampo('Evento', sev),
     h('div', { class: 'fn-campo' }, [h('span', null, 'De quem é (agregado) · uma ou mais pessoas'), spe]),
     h('hr', { style: 'border:0;border-top:1px solid var(--line);margin:4px 0' }),
     h('div', { class: 'fn-campo' }, [h('span', null, 'Relacionar todos com uma coisa só'),
@@ -1030,6 +1052,7 @@ function fnLoteFolha(ids, ms, limpar){
     var c = fnLoteValor(sc); if (c !== undefined) corpo.categoria_id = c;
     var a = fnLoteValor(sa); if (a !== undefined) corpo.context_id = a;
     var p = fnLoteValor(spj); if (p !== undefined) corpo.project_id = p;
+    var ev = fnLoteValor(sev); if (ev !== undefined) corpo.event_id = ev;
     if (mexeuP) corpo.person_ids = spe.valor();
     if (!Object.keys(corpo).length) { fnAviso('Não mexeste em nada.'); return false; }
     return fnLoteApi(corpo, 'alterados');
@@ -1097,6 +1120,7 @@ function fnPainelMov(p, m, emJanela){
   var ctxConta = conta && conta.context_id ? fnCtx(conta.context_id) : null;
   var sa = fnSelAreas(m.context_id, ctxConta ? '— a da conta: ' + ctxConta.name + ' —' : '— sem área —');
   var spj = fnSelProjetos(m.project_id);
+  var sev = fnSelEventos(m.event_id);
   var spe = fnEscolhaPessoas(fnIdsPessoas(m));
   spe.style.gridTemplateColumns = 'repeat(auto-fill,minmax(150px,1fr))';
   /* O nome que se le na lista. Vazio, fica o do extrato - a descricao do banco
@@ -1120,7 +1144,7 @@ function fnPainelMov(p, m, emJanela){
   if (m.valor !== 0) p.appendChild(h('div', { class: 'fn-acoes', style: 'margin-top:-4px' }, [
     minhas.length > 1 ? h('small', { class: 'fn-muted' }, 'Repartido: ' + minhas.map(function(x){ return fnCatNome(x.categoria_id, true) + ' ' + fnEur(Math.abs(x.valor)); }).join(' · ')) : null,
     fnBtn(minhas.length > 1 ? 'Alterar as categorias…' : 'Repartir por categorias…', function(){ fnCategoriasJanela(m); }, 'small')]));
-  p.appendChild(fnCampo('Projeto', spj));
+  p.appendChild(h('div', { class: 'fn-campos' }, [fnCampo('Projeto', spj), fnCampo('Evento', sev)]));
   p.appendChild(h('div', { class: 'fn-campo' }, [h('span', null, 'De quem é (agregado) · uma ou mais pessoas'), spe]));
   p.appendChild(fnCampo('Nota', nota));
   /* A regra só aparece quando se pede. */
@@ -1130,7 +1154,7 @@ function fnPainelMov(p, m, emJanela){
   p.appendChild(padrao);
   p.appendChild(h('div', { class: 'fn-acoes' }, [fnBtn('Guardar', function(){
     var corpo = { categoria_id: sc.value ? Number(sc.value) : null, context_id: sa.value ? Number(sa.value) : null, nota: nota.value,
-      titulo: titulo.value.trim(), entidade: ent.value.trim(), project_id: spj.value ? Number(spj.value) : null, person_ids: spe.valor(),
+      titulo: titulo.value.trim(), entidade: ent.value.trim(), project_id: spj.value ? Number(spj.value) : null, event_id: sev.value ? Number(sev.value) : null, person_ids: spe.valor(),
       aceite: !m.categoria_id && m.ia_categoria_id && String(m.ia_categoria_id) === sc.value };
     if (regra.checked) { corpo.criar_regra = true; corpo.regra_padrao = padrao.value; }
     var mudouCat = corpo.categoria_id && corpo.categoria_id !== m.categoria_id && !corpo.aceite;
@@ -2169,8 +2193,28 @@ function fnOrcJanela(l){
 }
 
 /* ======================= ANÁLISE ======================= */
+/* O apanhado de cada evento (o casamento, as férias): o que se gastou e o
+   que entrou, por categoria, e o atalho para os movimentos. */
+function fnEventosCard(corpo){
+  var card = h('div', { class: 'card largo', style: 'margin-bottom:14px' }, [h('header', null, [h('h3', null, 'Eventos'), h('span', { class: 'mono' }, 'despesas e receitas por evento da Agenda')])]);
+  corpo.appendChild(card);
+  apiGestao('/api/financas/eventos').then(function(r){
+    var evs = r.eventos || [];
+    if (!evs.length) { card.appendChild(h('p', { class: 'fn-nota' }, 'Na Agenda, abre um evento (o casamento, umas férias) e marca «Juntar despesas e receitas nas Finanças». Depois liga os movimentos a ele — na janela do movimento ou, a vários de uma vez, em «Alterar escolhidos».')); return; }
+    var tb = h('tbody');
+    evs.forEach(function(e){
+      var top = e.categorias.filter(function(c){ return c.valor < 0; }).slice(0, 3).map(function(c){ return c.nome.split(' › ').pop() + ' ' + fnEur0(-c.valor); }).join(' · ');
+      tb.appendChild(h('tr', { class: 'clic', onclick: function(){ FN.mov.evento = String(e.id); FN.mov.eventoNome = e.title; FN.mov.periodo = 'tudo'; FN.mov.estado = ''; fnIr('movimentos'); } }, [
+        h('td', null, [h('b', { style: 'font-weight:500' }, e.title), h('small', { class: 'fn-muted', style: 'display:block' }, fnData(e.day) + (e.ends_on ? ' a ' + fnData(e.ends_on) : '') + ' · ' + e.n + ' movimentos' + (top ? ' · ' + top : ''))]),
+        h('td', { class: 'r fn-bad' }, e.despesas ? fnEur(-e.despesas) : '—'), h('td', { class: 'r fn-good' }, e.receitas ? fnEur(e.receitas) : '—'),
+        h('td', { class: 'r', style: 'font-weight:600' }, fnEur(e.saldo)), h('td', { class: 'r' }, [fnBtn('Ver movimentos', function(){}, 'small')])]));
+    });
+    card.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab' }, [h('thead', null, [h('tr', null, [h('th', null, 'Evento'), h('th', { class: 'r' }, 'Despesas'), h('th', { class: 'r' }, 'Receitas'), h('th', { class: 'r' }, 'Saldo'), h('th')])]), tb])]));
+  }, function(e){ card.appendChild(h('p', { class: 'fn-nota' }, e.message)); });
+}
 function fn_financas_analise(corpo){
   fnBarraFiltros(corpo, true);
+  fnEventosCard(corpo);
   fnCarregar(corpo, fnLer('an|' + fnQs(fnFiltro()), '/api/financas/analise?' + fnQs(fnFiltro())), function(d){
     var k = d.kpi;
     corpo.appendChild(h('div', { class: 'fn-kpis' }, [

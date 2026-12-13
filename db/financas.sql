@@ -409,3 +409,9 @@ CREATE TABLE IF NOT EXISTS fin_orc_grupo_fav (
   grupo      TEXT PRIMARY KEY,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Eventos com financas (13 dez 2026): um evento da Agenda (o casamento, as
+-- ferias) pode juntar as despesas e receitas que lhe dizem respeito.
+ALTER TABLE events ADD COLUMN IF NOT EXISTS financas BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE fin_movimentos ADD COLUMN IF NOT EXISTS event_id INTEGER REFERENCES events(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS fin_movimentos_event_idx ON fin_movimentos(event_id) WHERE event_id IS NOT NULL;
