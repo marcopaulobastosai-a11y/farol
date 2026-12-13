@@ -2444,8 +2444,9 @@ function fnOrcSugerirJanela(){
       var ord = v.slice().sort(function(a, b){ return a - b; }), med = ord.length ? (ord.length % 2 ? ord[(ord.length - 1) / 2] : (ord[ord.length / 2 - 1] + ord[ord.length / 2]) / 2) : 0;
       var pagos = v.filter(function(x){ return x > 0; }), meses0 = pagos.length;
       /* Numa fixa, o valor típico é o de um mês em que se pagou (a renda não
-         passa a 400 € por ter sido paga só em 4 meses aqui). */
-      var tipico = meses0 ? pagos.reduce(function(a, b){ return a + b; }, 0) / meses0 : 0;
+         passa a 400 € por ter sido paga só em 4 meses aqui): a mediana dos
+         meses pagos, para um pagamento fora do normal não a levar. */
+      var pg = pagos.slice().sort(function(a, b){ return a - b; }), tipico = meses0 ? (meses0 % 2 ? pg[(meses0 - 1) / 2] : (pg[meses0 / 2 - 1] + pg[meses0 / 2]) / 2) : 0;
       return { c: c, media: media, mediana: med, meses: meses0, atual: orc[c.id] ? orc[c.id].mensal : null, linha: orc[c.id], sug: r5(c.fixa ? tipico : media) };
     }).filter(function(x){ return x.media >= 1 || x.atual; });
     if (!linhas.length) { area.appendChild(fnVazio('Sem gastos categorizados nestes meses.', null)); return; }
