@@ -1701,6 +1701,9 @@ function fn_financas_categorias(corpo){
   });
   linha.appendChild(fnCard('Categorias', h('button', { type: 'button', class: 'btn small primary', onclick: function(){ fnCatJanela(null, '', true); } }, '+ Categoria'),
     [seg, lc, h('p', { class: 'fn-nota' }, 'A natureza decide como conta: despesa e receita entram nos totais; transferências (entre contas, poupança, PPR) e financiamento (suprimentos, empréstimos) não.')]));
+  /* A coluna das categorias precisa de largura para o nome e os botões. */
+  linha.lastChild.style.flex = '1 1 440px';
+  linha.lastChild.style.minWidth = 'min(440px,100%)';
 
   var dir = h('div', { style: 'flex:999 1 560px;display:flex;flex-direction:column;gap:14px;min-width:0' });
   var cIa = h('div', { class: 'card' }, [h('header', null, [h('h3', null, 'Como a IA categoriza'), h('span', { class: 'fn-pill ai', style: 'margin-left:auto' }, '✦ sugere, não decide')])]);
