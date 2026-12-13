@@ -1758,6 +1758,7 @@ function instalar(app) {
         set('person_id', ps[0] || null);
       }
       if (sets.length) { vals.push(m.id); await query('UPDATE fin_movimentos SET ' + sets.join(', ') + ' WHERE id = $' + vals.length, vals); }
+      if (b.person_ids !== undefined || b.person_id !== undefined) cc.refazerPartilhasDe([m.id]).catch(() => {});
       if (b.categoria_id !== undefined) await cc.categoriaDaMinhaParte(m.id, b.categoria_id || null);
       if (b.cc_pessoa_id !== undefined) {
         await cc.ligarMovimento(m.id, b.cc_pessoa_id || null);
@@ -1809,6 +1810,7 @@ function instalar(app) {
       }
       if (!sets.length) return res.json({ feitos: 0 });
       const r = await all('UPDATE fin_movimentos SET ' + sets.join(', ') + ' WHERE id = ANY($1::int[]) RETURNING id', vals);
+      if (b.person_ids !== undefined || b.person_id !== undefined) cc.refazerPartilhasDe(ids).catch(() => {});
       res.json({ feitos: r.length });
     } catch (e) { falha(res, e, 'os movimentos'); }
   });
