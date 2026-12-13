@@ -1127,6 +1127,19 @@ async function partilhaNoSplitwise(pid) {
      se ler la como as outras («pagaste 23,34 € · emprestaste 11,67 €»). A
      parte do Marco chega para os grupos mais pequenos primeiro; o que nao
      chegar para meias fica fora, como antes. */
+  /* De quem e a despesa («De quem é» dos pagamentos): vai no fim do nome,
+     depois de « - », para se ver no Splitwise de quem e (ex.: «Carregamento
+     cartao escolar - Maria»). */
+  const donos = (await all(
+    `SELECT pe.name FROM people pe
+      WHERE pe.id IN (SELECT unnest(m.person_ids) FROM fin_movimentos m
+                       WHERE m.id IN (SELECT movimento_id FROM fin_mov_partes WHERE partilha_id = $1))
+      ORDER BY pe.name`, [pid])).map((x) => x.name).filter(Boolean);
+  const comDono = (base) => {
+    if (!donos.length) return base;
+    const fim = ' - ' + (donos.length === 1 ? donos[0] : donos.slice(0, -1).join(', ') + ' e ' + donos[donos.length - 1]);
+    return String(base).toLowerCase().endsWith(fim.toLowerCase()) ? base : String(base) + fim;
+  };
   const minhaPor = {};
   if (!inteira) {
     let resta = cent(f.minha);
@@ -1142,7 +1155,7 @@ async function partilhaNoSplitwise(pid) {
     const custo = inteira ? cent(f.total) : cent(c.linhas.reduce((t, l) => t + Number(l.valor), 0) + minhaAqui);
     const users = [{ id: eu, paid: custo, owed: minhaAqui }].concat(c.linhas.map((l) => ({ id: Number(l.splitwise_id), paid: 0, owed: cent(l.valor) })));
     const ja = guardado[c.conta_id];
-    const nome = (ja && ja.nome) || f.descricao;
+    const nome = comDono((ja && ja.nome) || f.descricao);
     const assinatura = JSON.stringify([c.grupo, nome, f.data, custo, users.map((u) => [u.id, u.owed]).sort((a, b) => a[0] - b[0])]);
     if (ja && ja.assinatura === assinatura) continue;
     const corpo = { cost: custo.toFixed(2), description: String(nome).slice(0, 120), date: f.data + 'T12:00:00Z', currency_code: 'EUR', group_id: c.grupo,
@@ -1209,6 +1222,13 @@ async function partilhaNoSplitwise(pid) {
     sincronizar().catch((e) => console.error('[farol] contas correntes (depois da partilha):', e.message));
   }
   return out;
+}
+
+/* Mudou o «De quem é» de um pagamento: as contas partilhadas dele voltam ao
+   Splitwise, para o nome de la acompanhar. */
+async function refazerPartilhasDe(movimentoIds) {
+  const ps = await all('SELECT DISTINCT partilha_id FROM fin_mov_partes WHERE movimento_id = ANY($1::int[]) AND partilha_id IS NOT NULL', [movimentoIds.map(Number)]);
+  for (const x of ps) await partilhaNoSplitwise(x.partilha_id).catch((e) => console.error('[farol] partilha no Splitwise:', e.message));
 }
 
 async function apagarPartilha(pid) {
@@ -1852,4 +1872,4 @@ function instalarSplitwise(app, falha) {
 module.exports = { instalar, arrancar, sincronizar, contaSplitwise, resumo, saldoTotalEm, ligarMovimento,
   dividir, desfazerDivisao, categoriaDaMinhaParte, abertos, reembolsoDe, pagador, resolverPessoa, sugerirDivisoes,
   contasEmAberto, novaComEntrada, registarAcerto, despesaSplitwise, partilhaDaDespesaSplitwise, organizarContas, garantirCabecalhos, guardarPartilha, apagarPartilha, listarPartilhas, contaDireta, lerContas,
-  garantirGrupo, passarParaSplitwise, foraDoSplitwise, levarPartilhaAoSplitwise };
+  refazerPartilhasDe, garantirGrupo, passarParaSplitwise, foraDoSplitwise, levarPartilhaAoSplitwise };
