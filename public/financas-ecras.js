@@ -2042,7 +2042,7 @@ function fn_financas_orcamentos(corpo){
             h('td', { class: 'r ' + (o - gg < 0 && !meta ? 'fn-bad' : '') }, ano ? fnEur(o - gg) : fnEur(l.disponivel)),
             h('td', { class: 'r' }, l.acumula ? fnEur(l.acumulado) : h('span', { class: 'fn-muted' }, '—')),
             h('td', null, [fnSpark(l.serie, l.media6 && l.gasto > l.media6 * 1.25)]),
-            h('td', null, [h('div', { class: 'fn-acoes' }, [fnBtn('Editar', function(){ fnOrcJanela(l); }, 'small')])])
+            h('td', null, [h('div', { class: 'fn-acoes', style: 'flex-wrap:nowrap' }, [fnBtn('Editar', function(){ fnOrcJanela(l); }, 'small'), fnOrcApagarBtn(l)])])
           ]));
         });
       });
@@ -2061,6 +2061,22 @@ function fn_financas_orcamentos(corpo){
     }
   });
 }
+/* Apagar uma linha do orçamento ali mesmo: o primeiro toque pede
+   confirmação no próprio botão, o segundo apaga. Os movimentos ficam. */
+function fnOrcApagarBtn(l){
+  var armado = false, t = null;
+  var b = h('button', { type: 'button', class: 'btn small fn-orc-apagar', title: 'Apagar esta linha do orçamento', 'aria-label': 'Apagar ' + l.nome }, '✕');
+  b.addEventListener('click', function(){
+    if (!armado) {
+      armado = true; b.textContent = 'Apagar?'; b.classList.add('armado');
+      t = setTimeout(function(){ armado = false; b.textContent = '✕'; b.classList.remove('armado'); }, 4000);
+      return;
+    }
+    clearTimeout(t); b.disabled = true;
+    fnApi('/api/financas/orcamentos/' + l.id, 'DELETE').then(function(){ fnAviso('«' + l.nome + '» saiu do orçamento.'); fnMudou(); }, function(e){ b.disabled = false; fnErro(e); });
+  });
+  return b;
+}
 function fnOrcJanela(l){
   var cat = fnSelCategorias(l ? l.categoria_id : '', '— escolhe —');
   if (l) cat.disabled = true;
@@ -2074,7 +2090,7 @@ function fnOrcJanela(l){
       : fnApi('/api/financas/orcamentos', 'POST', { categoria_id: Number(cat.value), mensal: n, acumula: ac.checked, desde: de.value });
     return p.then(function(){ fnMudou(); }, fnErro);
   } }];
-  if (l) bts.push({ txt: 'Apagar', fn: function(){ return fnApi('/api/financas/orcamentos/' + l.id, 'DELETE').then(function(){ fnMudou(); }, fnErro); } });
+  if (l) bts.push({ txt: 'Apagar linha', fn: function(){ return fnApi('/api/financas/orcamentos/' + l.id, 'DELETE').then(function(){ fnAviso('«' + l.nome + '» saiu do orçamento.'); fnMudou(); }, fnErro); } });
   fnJanela(l ? 'Orçamento · ' + l.nome : 'Novo orçamento', [fnCampo('Categoria', cat), h('div', { class: 'fn-campos' }, [fnCampo('Por mês', v), l ? null : fnCampo('Desde', de)]),
     h('label', { class: 'fn-check' }, [ac, 'Acumula: o que sobra (ou falta) passa para o mês seguinte']),
     h('p', { class: 'fn-nota' }, 'Uma categoria de transferência (PPR, poupança) vira meta de poupança: conta o que lá se pôs.')], bts, { folha: true });

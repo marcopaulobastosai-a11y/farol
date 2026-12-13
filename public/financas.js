@@ -132,6 +132,9 @@ var FN_CSS =
   '.fn-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--accent);background:var(--accent-soft);border-radius:var(--radius);padding:10px 14px;margin-bottom:10px}' +
   '.fn-banner .g{flex:1;min-width:220px}' +
   '.fn-presa .fn-barra{gap:6px}' +
+  '.fn-orc-apagar{color:var(--mut,#888);min-width:30px}' +
+  '.fn-orc-apagar:hover{color:var(--fn-out,#c0392b)}' +
+  '.fn-orc-apagar.armado{background:var(--fn-out,#c0392b);border-color:var(--fn-out,#c0392b);color:#fff}' +
   '.fn-faixa{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--line);border-left:3px solid var(--fn-out);background:var(--surface);border-radius:var(--radius);padding:7px 12px;margin:0 0 12px;font-size:.875rem}' +
   '.fn-faixa .g{flex:1;min-width:220px}' +
   '.fn-presa > .fn-barra + .fn-barra{margin-top:6px}' +
