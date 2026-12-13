@@ -2422,7 +2422,7 @@ function fnOrcSugerirJanela(){
   var area = h('div', null, [h('p', { class: 'fn-nota' }, 'A ler os últimos 12 meses…')]);
   var hj = fnHoje(), fim = fnSomaMes(hj.slice(0, 7), -1), ini = fnSomaMes(fim, -11);
   var j = fnJanela('✦ Sugestão de orçamento', [h('p', { class: 'fn-nota', style: 'margin-top:0' },
-    'Gasto por mês de ' + fnMesCurto(ini) + ' a ' + fnMesCurto(fim) + ', por categoria e subcategoria. A sugestão é a média arredondada aos 5 € (nas despesas fixas, a mediana). Podes mudar o valor antes de aplicar.'), area], [], { largo: true });
+    'Gasto por mês de ' + fnMesCurto(ini) + ' a ' + fnMesCurto(fim) + ', por categoria e subcategoria. A sugestão é a média arredondada aos 5 €; nas despesas fixas, o valor de um mês em que se pagou. Escolhe as linhas que queres mudar; podes acertar o valor antes de aplicar.'), area], [], { largo: true });
   j.mod.classList.add('fn-sugmod');
   Promise.all([
     apiGestao('/api/financas/movimentos?de=' + ini + '-01&ate=' + fim + '-' + new Date(Number(fim.slice(0, 4)), Number(fim.slice(5, 7)), 0).getDate() + '&limite=50000&ambito=pessoal'),
@@ -2442,8 +2442,11 @@ function fnOrcSugerirJanela(){
       var v = comDados.map(function(m){ return Math.max(0, (por[c.id] || {})[m] || 0); });
       var media = v.reduce(function(a, b){ return a + b; }, 0) / n;
       var ord = v.slice().sort(function(a, b){ return a - b; }), med = ord.length ? (ord.length % 2 ? ord[(ord.length - 1) / 2] : (ord[ord.length / 2 - 1] + ord[ord.length / 2]) / 2) : 0;
-      var meses0 = v.filter(function(x){ return x > 0; }).length;
-      return { c: c, media: media, mediana: med, meses: meses0, atual: orc[c.id] ? orc[c.id].mensal : null, linha: orc[c.id], sug: r5(c.fixa ? (med || media) : media) };
+      var pagos = v.filter(function(x){ return x > 0; }), meses0 = pagos.length;
+      /* Numa fixa, o valor típico é o de um mês em que se pagou (a renda não
+         passa a 400 € por ter sido paga só em 4 meses aqui). */
+      var tipico = meses0 ? pagos.reduce(function(a, b){ return a + b; }, 0) / meses0 : 0;
+      return { c: c, media: media, mediana: med, meses: meses0, atual: orc[c.id] ? orc[c.id].mensal : null, linha: orc[c.id], sug: r5(c.fixa ? tipico : media) };
     }).filter(function(x){ return x.media >= 1 || x.atual; });
     if (!linhas.length) { area.appendChild(fnVazio('Sem gastos categorizados nestes meses.', null)); return; }
     var grupos = {};
@@ -2467,8 +2470,7 @@ function fnOrcSugerirJanela(){
         var inp = h('input', { class: 'fn-in', inputmode: 'decimal', value: String(x.sug), style: 'width:80px;text-align:right' });
         x._val = function(){ var v = Number(String(inp.value).replace(',', '.')); return v > 0 ? v : 0; };
         x._cb = cb;
-        /* Marca-se sozinha quando muda alguma coisa a sério (5 € ou mais). */
-        cb.checked = x.atual == null ? x.sug >= 5 : Math.abs(x.sug - x.atual) >= 5;
+        /* Nada vem escolhido: escolhe-se o que se quer mudar. */
         inp.addEventListener('input', function(){ cb.checked = true; recontar(); });
         var dif = x.atual != null ? x.sug - x.atual : null;
         tb.appendChild(h('tr', null, [
@@ -2481,6 +2483,8 @@ function fnOrcSugerirJanela(){
     });
     area.appendChild(h('div', { class: 'fn-scroll', style: 'max-height:58vh;overflow:auto' }, [h('table', { class: 'fn-tab' }, [
       h('thead', null, [h('tr', null, [h('th'), h('th', null, 'Categoria'), h('th', { class: 'r' }, 'Média/mês'), h('th', { class: 'r' }, 'Mediana'), h('th', { class: 'r' }, 'Orçado hoje'), h('th', { class: 'r' }, 'Sugestão')])]), tb])]));
+    var todas = h('input', { type: 'checkbox', 'aria-label': 'Escolher todas' });
+    todas.addEventListener('change', function(){ linhas.forEach(function(x){ x._cb.checked = todas.checked; }); });
     var aplicar = fnBtn('Aplicar escolhidas', function(){
       var es = linhas.filter(function(x){ return x._cb.checked && x._val() > 0; });
       if (!es.length) { fnAviso('Não escolheste nenhuma.'); return; }
@@ -2493,7 +2497,7 @@ function fnOrcSugerirJanela(){
         j.fechar(); fnMudou();
       }, function(e){ aplicar.disabled = false; fnErro(e); });
     }, 'primary');
-    area.appendChild(h('div', { class: 'fn-acoes', style: 'justify-content:space-between;margin-top:10px' }, [totais, aplicar]));
+    area.appendChild(h('div', { class: 'fn-acoes', style: 'justify-content:space-between;margin-top:10px' }, [h('label', { class: 'fn-check' }, [todas, 'Todas']), totais, aplicar]));
     recontar();
   }, function(e){ clear(area); area.appendChild(fnVazio('Não foi possível ler.', e.message)); });
 }
