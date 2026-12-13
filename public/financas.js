@@ -132,6 +132,10 @@ var FN_CSS =
   '.fn-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--accent);background:var(--accent-soft);border-radius:var(--radius);padding:10px 14px;margin-bottom:10px}' +
   '.fn-banner .g{flex:1;min-width:220px}' +
   '.fn-presa .fn-barra{gap:6px}' +
+  '.fn-ord button{all:unset;cursor:pointer;white-space:nowrap}' +
+  '.fn-ord button:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}' +
+  '.fn-ord .fn-ordseta{opacity:.35}' +
+  '.fn-ord.on,.fn-ord.on .fn-ordseta{color:var(--ink);opacity:1}' +
   '.fn-orc-apagar{color:var(--mut,#888);min-width:30px}' +
   '.fn-orc-apagar:hover{color:var(--fn-out,#c0392b)}' +
   '.fn-orc-apagar.armado{background:var(--fn-out,#c0392b);border-color:var(--fn-out,#c0392b);color:#fff}' +

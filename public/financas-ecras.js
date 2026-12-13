@@ -2044,11 +2044,51 @@ function fn_financas_orcamentos(corpo){
     else {
       var ano = FN.orcVista === 'ano';
       var favG = d.grupos_fav || [];
+      /* Cabeçalho que ordena: a seta mostra a coluna e o sentido. */
+      var cab = function(k, txt, cls){
+        var ord = FN.orcOrd || { k: 'cat', dir: 1 }, on = ord.k === k;
+        return h('th', { class: (cls || '') + ' fn-ord' + (on ? ' on' : ''), 'aria-sort': on ? (ord.dir > 0 ? 'ascending' : 'descending') : 'none' }, [
+          h('button', { type: 'button', title: 'Ordenar por ' + txt.toLowerCase(), onclick: function(){
+            /* Números começam do maior; a categoria e o tipo, de A a Z. */
+            FN.orcOrd = on ? { k: k, dir: -ord.dir } : { k: k, dir: (k === 'cat' || k === 'tipo') ? 1 : -1 };
+            fnGuardar(); fnRender('financas');
+          } }, [txt, h('span', { class: 'fn-ordseta', 'aria-hidden': 'true' }, on ? (ord.dir > 0 ? ' ▲' : ' ▼') : ' ↕')])]);
+      };
       var tabela = function(linhas){
       var tb = h('tbody');
       var porGrupo = {};
       linhas.forEach(function(l){ var g = l.natureza === 'despesa' ? l.grupo : 'Metas de poupança'; (porGrupo[g] = porGrupo[g] || []).push(l); });
-      Object.keys(porGrupo).sort(function(a, b){ return a === 'Metas de poupança' ? 1 : b === 'Metas de poupança' ? -1 : 0; }).forEach(function(g){
+      /* Ordenar: por omissão pela categoria (A–Z), e por qualquer coluna ao
+         carregar no cabeçalho (outra vez inverte). Os grupos ordenam-se pelo
+         total da coluna; as subcategorias dentro de cada grupo pelo seu valor. */
+      var ord = FN.orcOrd || { k: 'cat', dir: 1 };
+      var val = function(l){
+        var o = ano ? l.ano_orcado : l.mensal, gg = ano ? l.ano_gasto : l.gasto;
+        switch (ord.k) {
+          case 'tipo': return l.natureza !== 'despesa' ? 2 : l.fixa ? 0 : 1;
+          case 'orc': return o;
+          case 'gasto': return gg;
+          case 'usado': return o ? gg / o : (gg > 0 ? 99 : 0);
+          case 'disp': return ano ? o - gg : l.disponivel;
+          case 'acum': return l.acumula ? l.acumulado : -Infinity;
+          case 'media': return l.media6 || 0;
+          default: return 0;
+        }
+      };
+      var somaG = function(ls){
+        if (ord.k === 'usado') { var o = 0, gg = 0; ls.forEach(function(l){ o += ano ? l.ano_orcado : l.mensal; gg += ano ? l.ano_gasto : l.gasto; }); return o ? gg / o : 0; }
+        if (ord.k === 'tipo') return Math.min.apply(null, ls.map(val));
+        return ls.reduce(function(s, l){ var v = val(l); return s + (isFinite(v) ? v : 0); }, 0);
+      };
+      var cmp = function(a, b, va, vb){
+        if (ord.k === 'cat' || va === vb) return String(a).localeCompare(String(b), 'pt') * (ord.k === 'cat' ? ord.dir : 1);
+        return (va - vb) * ord.dir;
+      };
+      Object.keys(porGrupo).forEach(function(g){ porGrupo[g].sort(function(a, b){ return cmp(a.nome, b.nome, val(a), val(b)); }); });
+      Object.keys(porGrupo).sort(function(a, b){
+        if (a === 'Metas de poupança') return 1; if (b === 'Metas de poupança') return -1;
+        return cmp(a, b, somaG(porGrupo[a]), somaG(porGrupo[b]));
+      }).forEach(function(g){
         var ls = porGrupo[g];
         var so = ls.reduce(function(s, l){ return s + (ano ? l.ano_orcado : l.mensal); }, 0), sg = ls.reduce(function(s, l){ return s + (ano ? l.ano_gasto : l.gasto); }, 0);
         tb.appendChild(h('tr', { class: 'grp' }, [h('td', { colspan: 2 }, [g === 'Metas de poupança' ? null : fnOrcEstrelaGrupo(g, favG), g]), h('td', { class: 'r' }, fnEur(so)), h('td', { class: 'r' }, fnEur(sg)), h('td'), h('td', { class: 'r' }, fnEur(so - sg)), h('td'), h('td'), h('td')]));
@@ -2068,8 +2108,8 @@ function fn_financas_orcamentos(corpo){
         });
       });
       return h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:860px' }, [
-        h('thead', null, [h('tr', null, [h('th', null, 'Categoria'), h('th', null, 'Tipo'), h('th', { class: 'r' }, ano ? 'Orçado no ano' : 'Orçado'), h('th', { class: 'r' }, ano ? 'Gasto no ano' : 'Gasto'),
-          h('th', null, 'Usado'), h('th', { class: 'r' }, 'Disponível'), h('th', { class: 'r' }, 'Acumulado'), h('th', null, '12 meses'), h('th')])]), tb])]);
+        h('thead', null, [h('tr', null, [cab('cat', 'Categoria'), cab('tipo', 'Tipo'), cab('orc', ano ? 'Orçado no ano' : 'Orçado', 'r'), cab('gasto', ano ? 'Gasto no ano' : 'Gasto', 'r'),
+          cab('usado', 'Usado'), cab('disp', 'Disponível', 'r'), cab('acum', 'Acumulado', 'r'), cab('media', '12 meses'), h('th')])]), tb])]);
       };
       /* Familiar e profissional em quadros separados, cada um com o seu total. */
       var fam = d.linhas.filter(function(l){ return l.ambito !== 'profissional'; }), prof = d.linhas.filter(function(l){ return l.ambito === 'profissional'; });
