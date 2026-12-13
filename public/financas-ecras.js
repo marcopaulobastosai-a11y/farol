@@ -2673,22 +2673,22 @@ function fn_financas_eventos(corpo){
     if (!evs.length) { clear(zona); zona.appendChild(fnVazio('Ainda não há eventos com finanças.', 'Abre um evento na Agenda (o casamento, umas férias), marca «Juntar despesas e receitas nas Finanças» e liga-lhe os movimentos.')); return; }
     apiGestao('/api/financas/movimentos?evento=' + (F.ev || 'todos') + '&ambito=tudo&de=2000-01-01&ate=2099-12-31&limite=20000').then(function(d){
       clear(zona);
-      var ms = (d.movimentos || []).filter(function(m){
+      /* Os números de cima contam despesas e receitas; o resto segue o filtro. */
+      var base = (d.movimentos || []).filter(function(m){
         var e = evPor[m.event_id]; if (!e) return false;
         if (F.per !== 'tudo' && e.day.slice(0, 4) !== F.per) return false;
         if (m.natureza === 'transferencia' || m.natureza === 'financiamento') return false;
-        if (F.tipo === 'despesa' && m.valor >= 0) return false;
-        if (F.tipo === 'receita' && m.valor <= 0) return false;
         if (F.pessoa && fnIdsPessoas(m).indexOf(Number(F.pessoa)) < 0) return false;
         return true;
       });
+      var ms = base.filter(function(m){ return F.tipo === 'despesa' ? m.valor < 0 : F.tipo === 'receita' ? m.valor > 0 : true; });
       var gasto = 0, recebido = 0;
-      ms.forEach(function(m){ if (m.valor < 0) gasto -= m.valor; else recebido += m.valor; });
-      var maior = ms.filter(function(m){ return m.valor < 0; }).sort(function(a, b){ return a.valor - b.valor; })[0];
-      var nEv = ms.map(function(m){ return m.event_id; }).filter(function(x, i, l){ return l.indexOf(x) === i; }).length;
+      base.forEach(function(m){ if (m.valor < 0) gasto -= m.valor; else recebido += m.valor; });
+      var maior = base.filter(function(m){ return m.valor < 0; }).sort(function(a, b){ return a.valor - b.valor; })[0];
+      var nEv = base.map(function(m){ return m.event_id; }).filter(function(x, i, l){ return l.indexOf(x) === i; }).length;
       zona.appendChild(h('div', { class: 'fn-kpis' }, [
-        fnKpi('Gasto', fnEur0(gasto), nEv + (nEv === 1 ? ' evento' : ' eventos') + ' · ' + ms.filter(function(m){ return m.valor < 0; }).length + ' despesas', 'fn-bad'),
-        fnKpi('Recebido', fnEur0(recebido), ms.filter(function(m){ return m.valor > 0; }).length + ' entradas', 'fn-good'),
+        fnKpi('Gasto', fnEur0(gasto), nEv + (nEv === 1 ? ' evento' : ' eventos') + ' · ' + base.filter(function(m){ return m.valor < 0; }).length + ' despesas', 'fn-bad'),
+        fnKpi('Recebido', fnEur0(recebido), base.filter(function(m){ return m.valor > 0; }).length + ' entradas', 'fn-good'),
         fnKpi('Custo líquido', fnEur0(gasto - recebido), 'gasto menos recebido'),
         fnKpi('Maior despesa', maior ? fnEur0(-maior.valor) : '—', maior ? fnMovNome(maior).slice(0, 40) : '')]));
       if (!ms.length) { zona.appendChild(fnVazio('Nada com estes filtros.', null)); return; }
