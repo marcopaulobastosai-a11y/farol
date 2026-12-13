@@ -20,13 +20,13 @@
 var AG = {
   view: 'semana', cur: null, sel: null, item: null, range: null, mini: null,
   cor: 'pessoa', semPessoas: {}, semAreas: {}, semTipos: {}, q: '', porPessoa: false,
-  google: {}, montado: false, H: 44
+  google: {}, montado: false, H: 44, tfFechado: false
 };
 (function(){
   try {
     var s = JSON.parse(localStorage.getItem('agEstado') || 'null');
     if (s){
-      ['view', 'cor', 'semPessoas', 'semAreas', 'semTipos', 'porPessoa'].forEach(function(k){
+      ['view', 'cor', 'semPessoas', 'semAreas', 'semTipos', 'porPessoa', 'tfFechado'].forEach(function(k){
         if (s[k] !== undefined) AG[k] = s[k];
       });
     }
@@ -41,7 +41,7 @@ var AG = {
 function agGuardar(){
   try {
     localStorage.setItem('agEstado', JSON.stringify({ view: AG.view, cor: AG.cor, semPessoas: AG.semPessoas,
-      semAreas: AG.semAreas, semTipos: AG.semTipos, porPessoa: AG.porPessoa }));
+      semAreas: AG.semAreas, semTipos: AG.semTipos, porPessoa: AG.porPessoa, tfFechado: AG.tfFechado }));
   } catch (e) {}
 }
 
@@ -138,6 +138,12 @@ var AG_CSS = [
   '.ag-ad{border-bottom:1px solid var(--line)}',
   '.ag-ad .c{border-left:1px solid var(--line-soft);padding:3px;display:flex;flex-direction:column;gap:2px;min-height:24px;min-width:0}',
   '.ag-ad .c.alvo,.ag-col.alvo,.ag-mc.alvo{background:var(--accent-soft)}',
+  '.ag-tf{border-top:1px solid var(--line);border-bottom:0;background:var(--surface-2)}',
+  '.ag-tf .gut{padding:4px 3px}',
+  '.ag-tfb{all:unset;cursor:pointer;font-family:var(--mono);font-size:.5625rem;color:var(--muted);display:block;text-align:right;line-height:1.3}',
+  '.ag-tfb:hover,.ag-tfn:hover{color:var(--ink)}',
+  '.ag-tf.fechado .c{min-height:20px}',
+  '.ag-tfn{all:unset;cursor:pointer;font-family:var(--mono);font-size:.625rem;color:var(--muted);padding:2px 4px}',
   '.ag-sc{max-height:min(640px,calc(100vh - 260px));overflow-y:auto;position:relative}',
   '.ag-hrs div{height:var(--H);font-family:var(--mono);font-size:.5625rem;color:var(--faint);text-align:right;padding-right:5px;transform:translateY(-6px)}',
   '.ag-col{position:relative;border-left:1px solid var(--line-soft);background-image:linear-gradient(var(--line-soft) 1px,transparent 1px);background-size:100% var(--H);height:calc(24 * var(--H));cursor:copy}',
@@ -553,6 +559,12 @@ function agBlocosDoDia(lista, k){
   return out;
 }
 
+/* Tarefas, pagamentos e lembretes com dia mas sem hora: nao sao coisas que
+   «acontecem», sao coisas a fazer nesse dia. Na grelha vao para uma linha
+   propria no fundo (que abre e fecha), para nao se misturarem na faixa de
+   cima com os eventos de dia inteiro. Os aniversarios continuam em cima. */
+function agTarefaDoDia(x){ return !!(x.tarefa && !x.s && x.tipo !== 'aniversario'); }
+
 function agGrelha(){
   var cols = [], H = AG.H, hojeK = agKey(agHoje());
   if (AG.view === 'dia' && AG.porPessoa){
@@ -579,7 +591,7 @@ function agGrelha(){
     return '<div class="h' + (c.k === hojeK && !c.pessoa ? ' hoje' : '') + (fds ? ' fds' : '') + '" data-ir="' + c.k + '">' + c.cab + '<span class="cnt">' + (cnt || '') + '</span></div>';
   }).join('') + '</div>';
   h += '<div class="ag-r ag-ad"><div class="gut">dia todo</div>' + cols.map(function(c){
-    return '<div class="c" data-largar="' + c.k + '">' + agNoDia(c.k).filter(c.f).filter(function(x){ return !x.s || x.fim; }).map(function(x){ return agChip(x); }).join('') + '</div>';
+    return '<div class="c" data-largar="' + c.k + '">' + agNoDia(c.k).filter(c.f).filter(function(x){ return (!x.s || x.fim) && !agTarefaDoDia(x); }).map(function(x){ return agChip(x); }).join('') + '</div>';
   }).join('') + '</div>';
   h += '<div class="ag-sc"><div class="ag-r"><div class="ag-hrs">';
   for (var i = 0; i < 24; i++) h += '<div>' + (i ? agPad(i) + ':00' : '') + '</div>';
@@ -599,7 +611,16 @@ function agGrelha(){
     if (c.k === hojeK) h += '<div class="ag-agora" style="top:' + (agoraM / 60 * H) + 'px"></div>';
     h += '</div>';
   });
-  return h + '</div></div></div></div>';
+  h += '</div></div>';
+  var tfs = cols.map(function(c){ return agNoDia(c.k).filter(c.f).filter(agTarefaDoDia); });
+  h += '<div class="ag-r ag-ad ag-tf' + (AG.tfFechado ? ' fechado' : '') + '"><div class="gut"><button type="button" class="ag-tfb" data-ag-tf title="' +
+    (AG.tfFechado ? 'Mostrar as tarefas' : 'Recolher as tarefas') + '">' + (AG.tfFechado ? '▸' : '▾') + '<br>tarefas</button></div>' +
+    cols.map(function(c, i){
+      var xs = tfs[i];
+      if (AG.tfFechado) return '<div class="c" data-largar="' + c.k + '">' + (xs.length ? '<button type="button" class="ag-tfn" data-ag-tf>' + xs.length + (xs.length === 1 ? ' tarefa' : ' tarefas') + '</button>' : '') + '</div>';
+      return '<div class="c" data-largar="' + c.k + '">' + xs.map(function(x){ return agChip(x); }).join('') + '</div>';
+    }).join('') + '</div>';
+  return h + '</div></div>';
 }
 
 function agMes(){
@@ -905,6 +926,7 @@ function agLigar(v){
     var t = ev.target, b;
     var pop = $('agPop');
     if (!pop.hidden && !pop.contains(t) && !t.closest('#agPer')) pop.hidden = true;
+    if (t.closest('[data-ag-tf]')){ AG.tfFechado = !AG.tfFechado; agGuardar(); return agRender(); }
     if ((b = t.closest('[data-vista]'))){ AG.view = b.dataset.vista; AG.range = null; AG.item = null; return agRender(); }
     if ((b = t.closest('[data-cor]'))){ AG.cor = b.dataset.cor; return agRender(); }
     if ((b = t.closest('[data-item]'))){
