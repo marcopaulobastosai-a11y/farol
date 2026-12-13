@@ -2019,7 +2019,7 @@ function fn_financas_orcamentos(corpo){
   var seg = h('div', { class: 'fn-seg', role: 'group', 'aria-label': 'Vista' }, [['mes','Mês'],['ano','Ano']].map(function(o){
     return h('button', { type: 'button', class: FN.orcVista === o[0] ? 'on' : '', onclick: function(){ FN.orcVista = o[0]; fnRender('financas'); } }, o[1]);
   }));
-  fnBarraFiltros(corpo, true, [seg, fnBtn('✦ Sugerir valores', function(){ fnOrcSugerirJanela(); }), fnBtn('+ Orçamento', function(){ fnOrcJanela(); }, 'primary')]);
+  fnBarraFiltros(corpo, true, [seg, fnBtn('Gerir categorias', function(){ FN.catNatureza = 'despesa'; fnIr('categorias'); }), fnBtn('✦ Sugerir valores', function(){ fnOrcSugerirJanela(); }), fnBtn('+ Orçamento', function(){ fnOrcJanela(); }, 'primary')]);
   /* O orcamento corre de 25 a 24 (o dia do ordenado): no mes de hoje, a
      partir do dia 25 ja se mostra o ciclo seguinte. */
   var fo = fnFiltro();

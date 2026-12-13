@@ -1685,15 +1685,21 @@ function fn_financas_categorias(corpo){
   var lc = h('div', { class: 'fn-lista' });
   var grupos = {};
   FN.base.categorias.filter(function(c){ return c.natureza === FN.catNatureza; }).forEach(function(c){ (grupos[c.grupo] = grupos[c.grupo] || []).push(c); });
-  Object.keys(grupos).forEach(function(g){
+  /* Cada categoria (o grupo) tem as suas ações — nova subcategoria, mudar
+     o nome, apagar — e cada subcategoria o seu «Editar». */
+  Object.keys(grupos).sort(function(a, b){ return a.localeCompare(b, 'pt'); }).forEach(function(g){
     var n = grupos[g].reduce(function(s, c){ return s + c.n; }, 0);
-    lc.appendChild(h('div', { class: 'fn-li', style: 'font-weight:600;padding-top:12px' }, [h('span', { class: 'g' }, g), h('span', { class: 'fn-n fn-muted', style: 'font-size:.75rem' }, String(n))]));
-    grupos[g].forEach(function(c){
-      lc.appendChild(h('div', { class: 'fn-li', style: 'padding-left:14px;' + (c.ativo ? '' : 'opacity:.5') }, [h('span', { class: 'g' }, [c.nome, c.fixa ? h('small', null, 'fixa') : null, c.context_id ? h('small', null, 'só ' + fnCtxNome(c.context_id)) : null]),
+    lc.appendChild(h('div', { class: 'fn-li fn-catgrp' }, [h('span', { class: 'g' }, [h('b', null, g), h('small', null, grupos[g].length + ' subcategorias · ' + n + ' movimentos')]),
+      h('span', { class: 'fn-acoes', style: 'flex-wrap:nowrap' }, [
+        fnBtn('+ Sub', function(){ fnCatJanela(null, g); }, 'small'),
+        fnBtn('Mudar nome', function(){ fnGrupoNomeJanela(g); }, 'small'),
+        fnBtn('Apagar', function(){ fnGrupoApagarJanela(g, grupos[g]); }, 'small')])]));
+    grupos[g].sort(function(a, b){ return a.nome.localeCompare(b.nome, 'pt'); }).forEach(function(c){
+      lc.appendChild(h('div', { class: 'fn-li', style: 'padding-left:16px;' + (c.ativo ? '' : 'opacity:.5') }, [h('span', { class: 'g' }, [c.nome, c.fixa ? h('small', null, 'fixa') : null, c.context_id ? h('small', null, 'só ' + fnCtxNome(c.context_id)) : null, c.ativo ? null : h('small', null, 'inativa')]),
         h('span', { class: 'fn-n fn-muted', style: 'font-size:.75rem' }, String(c.n)), fnBtn('Editar', function(){ fnCatJanela(c); }, 'small')]));
     });
   });
-  linha.appendChild(fnCard('Categorias', h('button', { type: 'button', class: 'btn small', onclick: function(){ fnCatJanela(); } }, '+ Categoria'),
+  linha.appendChild(fnCard('Categorias', h('button', { type: 'button', class: 'btn small primary', onclick: function(){ fnCatJanela(null, '', true); } }, '+ Categoria'),
     [seg, lc, h('p', { class: 'fn-nota' }, 'A natureza decide como conta: despesa e receita entram nos totais; transferências (entre contas, poupança, PPR) e financiamento (suprimentos, empréstimos) não.')]));
 
   var dir = h('div', { style: 'flex:999 1 560px;display:flex;flex-direction:column;gap:14px;min-width:0' });
@@ -1752,8 +1758,34 @@ function fnAlertasCard(){
   } }, 'Guardar'), [corpo]);
 }
 
-function fnCatJanela(c){
-  var grupo = h('input', { class: 'fn-in', value: c ? c.grupo : '', list: 'fnGrupos' });
+/* Mudar o nome de uma categoria (o grupo). Se o nome novo já existir, as
+   subcategorias juntam-se a essa. */
+function fnGrupoNomeJanela(g){
+  var nome = h('input', { class: 'fn-in', value: g });
+  fnJanela('Mudar o nome de «' + g + '»', [fnCampo('Nome', nome), h('p', { class: 'fn-nota' }, 'Se escreveres o nome de outra categoria que já existe, as subcategorias passam para lá. Orçamentos, regras e movimentos mantêm-se.')],
+    [{ txt: 'Guardar', pri: true, fn: function(){
+      var v = nome.value.trim();
+      if (!v) { fnAviso('Falta o nome.'); return false; }
+      if (v === g) return true;
+      return fnApi('/api/financas/categorias/grupo', 'POST', { de: g, para: v }).then(function(){ fnAviso('«' + g + '» passou a «' + v + '».'); fnMudou(); }, fnErro);
+    } }]);
+}
+/* Apagar uma categoria inteira: as subcategorias vão com ela e os movimentos
+   passam para a subcategoria que se escolher (ou ficam sem categoria). */
+function fnGrupoApagarJanela(g, subs){
+  var n = subs.reduce(function(s, c){ return s + c.n; }, 0);
+  var para = fnSelCategorias('', '— ficam sem categoria —');
+  Array.prototype.slice.call(para.querySelectorAll('option')).forEach(function(o){ if (subs.some(function(c){ return String(c.id) === o.value; })) o.remove(); });
+  fnJanela('Apagar «' + g + '»?', [
+    h('p', null, 'Apaga a categoria e as suas ' + subs.length + ' subcategorias: ' + subs.map(function(c){ return c.nome; }).join(', ') + '.'),
+    n ? h('p', null, n + ' movimentos têm estas categorias. Passam para:') : h('p', null, 'Não tem movimentos.'), n ? para : null,
+    h('p', { class: 'fn-nota' }, 'Os orçamentos e as regras destas subcategorias apagam-se com elas.')],
+    [{ txt: 'Apagar', pri: true, fn: function(){
+      return fnApi('/api/financas/categorias/grupo?nome=' + encodeURIComponent(g) + (para.value ? '&para=' + para.value : ''), 'DELETE').then(function(r){ fnAviso('«' + g + '» apagada (' + r.apagadas + ' subcategorias).'); fnMudou(); }, fnErro);
+    } }]);
+}
+function fnCatJanela(c, grupoInicial, nova){
+  var grupo = h('input', { class: 'fn-in', value: c ? c.grupo : (grupoInicial || ''), list: 'fnGrupos', placeholder: nova ? 'Nome da categoria nova (ex.: Animais)' : '' });
   var dl = h('datalist', { id: 'fnGrupos' });
   FN.base.categorias.map(function(x){ return x.grupo; }).filter(function(g, i, a){ return a.indexOf(g) === i; }).forEach(function(g){ dl.appendChild(h('option', { value: g })); });
   var nome = h('input', { class: 'fn-in', value: c ? c.nome : '' });
@@ -1763,7 +1795,7 @@ function fnCatJanela(c){
   var ativo = h('input', { type: 'checkbox', checked: c ? c.ativo : true });
   var area = fnSelAreas(c ? c.context_id : '', 'Todas as áreas');
   var bts = [{ txt: c ? 'Guardar' : 'Criar', pri: true, fn: function(){
-    if (!grupo.value.trim() || !nome.value.trim()) { fnAviso('Faltam o grupo e o nome.'); return false; }
+    if (!grupo.value.trim() || !nome.value.trim()) { fnAviso('Faltam a categoria e a subcategoria.'); return false; }
     var corpo = { grupo: grupo.value.trim(), nome: nome.value.trim(), natureza: nat.value, fixa: fixa.checked, context_id: area.value ? Number(area.value) : null };
     if (c) corpo.ativo = ativo.checked;
     return (c ? fnApi('/api/financas/categorias/' + c.id, 'PATCH', corpo) : fnApi('/api/financas/categorias', 'POST', corpo)).then(function(){ fnMudou(); }, fnErro);
@@ -1773,7 +1805,9 @@ function fnCatJanela(c){
     fnJanela('Apagar ' + c.nome + '?', [h('p', null, c.n ? c.n + ' movimentos têm esta categoria. Passam para:' : 'Não tem movimentos.'), c.n ? para : null, h('p', { class: 'fn-nota' }, 'O orçamento e as regras desta categoria apagam-se com ela.')],
       [{ txt: 'Apagar', pri: true, fn: function(){ return fnApi('/api/financas/categorias/' + c.id + (para.value ? '?para=' + para.value : ''), 'DELETE').then(function(){ fnMudou(); }, fnErro); } }]);
   } });
-  fnJanela(c ? c.grupo + ' › ' + c.nome : 'Nova categoria', [dl, h('div', { class: 'fn-campos' }, [fnCampo('Grupo', grupo), fnCampo('Nome', nome)]), h('div', { class: 'fn-campos' }, [fnCampo('Natureza', nat), fnCampo('Só na área', area)]),
+  if (!c && !nova) nome.setAttribute('placeholder', 'ex.: Veterinário');
+  if (nova) nome.setAttribute('placeholder', 'A primeira subcategoria (ex.: Comida)');
+  fnJanela(c ? c.grupo + ' › ' + c.nome : nova ? 'Nova categoria' : 'Nova subcategoria em ' + (grupoInicial || ''), [dl, h('div', { class: 'fn-campos' }, [fnCampo('Categoria', grupo), fnCampo('Subcategoria', nome)]), h('div', { class: 'fn-campos' }, [fnCampo('Natureza', nat), fnCampo('Só na área', area)]),
     h('label', { class: 'fn-check' }, [fixa, 'Custo fixo (renda, prestações, subscrições)']), c ? h('label', { class: 'fn-check' }, [ativo, 'Ativa']) : null], bts, { folha: true });
 }
 

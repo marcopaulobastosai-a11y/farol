@@ -2493,6 +2493,37 @@ function instalar(app) {
       falha(res, e, 'a categoria');
     }
   });
+  /* A categoria-mae (o grupo): mudar o nome (ou juntar a outra) e apagar
+     com as subcategorias todas. */
+  app.post('/api/financas/categorias/grupo', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const de = String(b.de || '').trim(), para = String(b.para || '').trim();
+      if (!de || !para) throw erro(400, 'Falta o nome.');
+      const r = await all('UPDATE fin_categorias SET grupo = $1 WHERE grupo = $2 RETURNING id', [para, de]);
+      await query('UPDATE fin_orc_grupo_fav SET grupo = $1 WHERE grupo = $2 AND NOT EXISTS (SELECT 1 FROM fin_orc_grupo_fav WHERE grupo = $1)', [para, de]);
+      await query('DELETE FROM fin_orc_grupo_fav WHERE grupo = $1', [de]);
+      res.json({ ok: true, mudadas: r.length });
+    } catch (e) {
+      if (e.code === '23505') return res.status(409).json({ error: 'Já existe em «' + String((req.body || {}).para) + '» uma subcategoria com o mesmo nome. Muda-lhe o nome primeiro.' });
+      falha(res, e, 'a categoria');
+    }
+  });
+  app.delete('/api/financas/categorias/grupo', async (req, res) => {
+    try {
+      const nome = String(req.query.nome || '').trim();
+      if (!nome) throw erro(400, 'Falta a categoria.');
+      const para = req.query.para ? Number(req.query.para) : null;
+      const ids = (await all('SELECT id FROM fin_categorias WHERE grupo = $1', [nome])).map((x) => x.id);
+      if (para && ids.indexOf(para) >= 0) throw erro(400, 'Escolhe uma subcategoria de outra categoria.');
+      if (ids.length) {
+        await query('UPDATE fin_movimentos SET categoria_id = $1 WHERE categoria_id = ANY($2::int[])', [para, ids]);
+        await query('DELETE FROM fin_categorias WHERE id = ANY($1::int[])', [ids]);
+      }
+      await query('DELETE FROM fin_orc_grupo_fav WHERE grupo = $1', [nome]);
+      res.json({ ok: true, apagadas: ids.length });
+    } catch (e) { falha(res, e, 'a categoria'); }
+  });
   app.delete('/api/financas/categorias/:id(\\d+)', async (req, res) => {
     try {
       const para = req.query.para ? Number(req.query.para) : null;
