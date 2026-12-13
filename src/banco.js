@@ -207,12 +207,35 @@ async function sincronizarConta(bc) {
     .filter((t) => !t.status || String(t.status).toUpperCase() === 'BOOK')
     .filter((t) => dataDe(t) && Math.abs(valorDe(t)) >= 0.005); // sem os avisos a zero («Disp. de um cart cred»)
   txs.sort((a, b) => dataDe(a).localeCompare(dataDe(b)));
-  const novos = [], ligados = [];
+  const novos = [], ligados = [], repetidos = [];
+  /* Alguns bancos (o Bankinter) dao uma referencia nova ao mesmo movimento
+     em cada leitura, e o «ja visto» pela referencia nao chega: o mesmo juro
+     entrou 38 vezes. Por isso conta-se tambem pelo conteudo — dia, valor e
+     texto: so entram tantos quantos o banco mostra nesta leitura menos os que
+     ja la estao. Dois cafes iguais no mesmo dia continuam a entrar os dois. */
+  const chave = (t) => dataDe(t) + '|' + cent(valorDe(t)).toFixed(2) + '|' + textoDe(t);
+  const noBanco = {};
+  txs.forEach((t) => { const k = chave(t); noBanco[k] = (noBanco[k] || 0) + 1; });
+  const quota = {};
+  for (const k of Object.keys(noBanco)) {
+    const [d, v, ...tx] = k.split('|');
+    const n = (await all(`SELECT count(*)::int AS n FROM fin_movimentos WHERE conta_id = $1 AND data = $2::date AND valor = $3 AND descricao = $4`,
+      [bc.conta_id, d, Number(v), tx.join('|')]))[0].n;
+    quota[k] = noBanco[k] - n;
+  }
   for (const t of txs) {
     const ref = refDe(t);
     const ja = await all('SELECT 1 FROM fin_banco_vistos WHERE conta = $1 AND ref = $2', [bc.identificacao, ref]);
     if (ja.length) continue;
     const data = dataDe(t), valor = cent(valorDe(t));
+    const k = chave(t);
+    if (quota[k] <= 0) {
+      /* Ja esta no Farol com este dia, valor e texto: so se guarda a
+         referencia nova, para nao voltar a perguntar. */
+      await query('INSERT INTO fin_banco_vistos (conta, ref, movimento_id, criado) VALUES ($1,$2,NULL,FALSE) ON CONFLICT DO NOTHING', [bc.identificacao, ref]);
+      repetidos.push(ref);
+      continue;
+    }
     /* Ja esta no Farol (de um extrato)? Mesmo valor, data a menos de 3 dias,
        ainda sem par da API. O mais proximo na data ganha. */
     const par = (await all(
@@ -232,7 +255,7 @@ async function sincronizarConta(bc) {
       [bc.conta_id, data, textoDe(t), valor, saldo, 'eb:' + ref]);
     const id = r.length ? r[0].id : null;
     await query('INSERT INTO fin_banco_vistos (conta, ref, movimento_id, criado) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [bc.identificacao, ref, id, Boolean(id)]);
-    if (id) novos.push(id);
+    if (id) { novos.push(id); quota[k]--; }
   }
   /* Saldo do banco, para comparar com o do Farol. A PSD2 deixa ler cada
      conta so 4 vezes por dia sem o Marco presente (transacoes e saldo contam
@@ -247,7 +270,7 @@ async function sincronizarConta(bc) {
     if (lista[0] && lista[0].balance_amount) saldoBanco = cent(lista[0].balance_amount.amount);
   } catch (e) { console.warn('[farol] banco: saldo', bc.uid, e.message); }
   await query('UPDATE fin_banco_contas SET sincronizado_em = now(), ultimo_erro = NULL, saldo_banco = COALESCE($2, saldo_banco), saldo_em = CASE WHEN $2::numeric IS NULL THEN saldo_em ELSE now() END WHERE uid = $1', [bc.uid, saldoBanco]);
-  return { lidos: txs.length, novos: novos.length, ligados: ligados.length, ids: novos, desde, saldo_banco: saldoBanco };
+  return { lidos: txs.length, novos: novos.length, ligados: ligados.length, repetidos: repetidos.length, ids: novos, desde, saldo_banco: saldoBanco };
 }
 
 let aCorrer = null;
