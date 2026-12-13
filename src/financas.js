@@ -2263,6 +2263,21 @@ function instalar(app) {
     } catch (e) { falha(res, e, 'as despesas de representação'); }
   });
 
+  /* As despesas de uma empresa, uma a uma (o quadro abre cada linha). */
+  app.get('/api/financas/representacao/:empresa(\\d+)', async (req, res) => {
+    try {
+      const r = await all(
+        `SELECT m.id, to_char(m.data,'YYYY-MM-DD') AS data, COALESCE(NULLIF(trim(m.titulo), ''), m.descricao) AS nome,
+                m.descricao, m.entidade, abs(m.valor) AS valor, c.nome AS conta,
+                (c.empresa_id IS NOT NULL AND c.empresa_id = m.repres_empresa_id) AS cartao,
+                COALESCE(m.repres_estado, '') AS estado, (m.expense_id IS NOT NULL) AS talao
+           FROM fin_movimentos m LEFT JOIN fin_contas c ON c.id = m.conta_id
+          WHERE m.repres_empresa_id = $1 AND m.valor < 0
+          ORDER BY m.data DESC, m.id DESC`, [Number(req.params.empresa)]);
+      res.json({ movimentos: r.map((x) => Object.assign(x, { valor: Number(x.valor), cartao: Boolean(x.cartao) })) });
+    } catch (e) { falha(res, e, 'as despesas de representação'); }
+  });
+
   /* Dividir a conta: a parte do Marco e a de cada pessoa. */
   app.put('/api/financas/movimentos/:id(\\d+)/partes', async (req, res) => {
     try { res.json(await cc.dividir(Number(req.params.id), req.body || {})); }
