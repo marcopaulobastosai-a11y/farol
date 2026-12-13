@@ -124,7 +124,7 @@ function hoClassificar(d) {
     out.orc += Number(l.mensal);
     out.gasto += gasto;
     /* Os favoritos tem bloco proprio, sempre a vista: nao se repetem abaixo. */
-    if (l.favorito) return;
+    if (l.favorito || ((HO.dados && HO.dados.grupos_fav) || []).indexOf(l.grupo) >= 0) return;
     var nome = l.nome || '';
     var pct = tem > 0 ? gasto / tem * 100 : (gasto > 0 ? 999 : 0);
     var x = { l: l, nome: nome, tem: tem, gasto: gasto, pct: pct };
@@ -226,6 +226,20 @@ function hoDesenhar() {
   /* Os favoritos (a estrela em Financas > Orcamentos): sempre a vista, com a
      barra e o que resta, estejam bem ou mal. */
   var favs = (HO.dados.linhas || []).filter(function (l) { return l.favorito; });
+  /* Uma categoria inteira com estrela entra como uma linha só, com o total
+     das subcategorias (as que já são favoritas sozinhas saem daqui). */
+  var gfav = HO.dados.grupos_fav || [];
+  if (gfav.length) {
+    var soltas = favs;
+    favs = gfav.map(function (g) {
+      var ls = (HO.dados.linhas || []).filter(function (l) { return l.grupo === g && l.natureza === 'despesa'; });
+      if (!ls.length) return null;
+      return { nome: g + ' (toda)', grupo: g, natureza: 'despesa', acumula: true,
+        mensal: ls.reduce(function (s, l) { return s + Number(l.mensal); }, 0),
+        acumulado: ls.reduce(function (s, l) { return s + (l.acumula ? Number(l.acumulado) : 0); }, 0),
+        gasto: ls.reduce(function (s, l) { return s + Math.max(0, Number(l.gasto) || 0); }, 0) };
+    }).filter(Boolean).concat(soltas.filter(function (l) { return gfav.indexOf(l.grupo) < 0; }));
+  }
   if (favs.length) {
     var fb = el('div', 'ho-fav');
     var ft = el('h4', 'fav');
@@ -306,7 +320,7 @@ function hoLer(forcar) {
   if (HO.aPedir) return;
   if (!forcar && HO.dados && Date.now() - HO.lido < 60000) return;
   HO.aPedir = true;
-  fetch('/api/financas/orcamentos', { credentials: 'same-origin' })
+  fetch('/api/financas/orcamentos?ambito=pessoal', { credentials: 'same-origin' })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(function (d) { HO.dados = d; HO.lido = Date.now(); })
     .catch(function (e) { console.error('[farol] orcamento no hoje', e); })

@@ -471,19 +471,40 @@ function recorrentes(ms, ymFim) {
 
 /* ---------------- orcamentos ---------------- */
 async function orcamentos(ym, f, B, msPre) {
-  const os = await all(
+  /* Orcamento familiar e profissional sao dois: uma linha e profissional
+     quando a categoria e da area Profissional (Credito Agricola, Cupula
+     Arejada...) ou do grupo «Negócio …»/«Profissional». As familiares contam
+     so as contas pessoais; as profissionais contam todas as contas (o que o
+     Marco paga da conta dele pela empresa tambem e da empresa). */
+  const profCat = (c) => {
+    if (!c) return false;
+    const t = c.context_id ? B.topo(c.context_id) : null;
+    return Boolean(t && /profiss/i.test(t.name || t.nome || '')) || /^(Negócio|Profissional)/i.test(c.grupo || '');
+  };
+  const amb = f.ambito || 'tudo';
+  const querProf = amb === 'tudo' || amb === 'profissional', querFam = amb === 'tudo' || amb === 'pessoal';
+  const todosOs = await all(
     `SELECT o.id, o.categoria_id, o.mensal, o.acumula, to_char(o.desde,'YYYY-MM') AS desde, o.ativo, o.favorito
        FROM fin_orcamentos o WHERE o.ativo`);
+  const os = todosOs.filter((o) => { const p = profCat(B.catPor[o.categoria_id]); return p ? querProf : querFam; });
+  const gruposFav = (await all('SELECT grupo FROM fin_orc_grupo_fav')).map((x) => x.grupo);
   /* 24 ciclos para tras: o mais antigo comeca no dia 25 do mes anterior. Os
      movimentos que o resumo ja leu vao do dia 1, por isso aqui le-se sempre. */
   const ini = periodoCiclo(somaMes(ym, -23)).de;
-  const ms = await movimentosEntre(ini, fimMes(ym), f, B);
+  const msFam = querFam ? await movimentosEntre(ini, fimMes(ym), Object.assign({}, f, { ambito: 'pessoal' }), B) : [];
+  const msProf = querProf ? await movimentosEntre(ini, fimMes(ym), Object.assign({}, f, { ambito: 'tudo' }), B) : [];
   const gastoPor = {};
-  ms.forEach((m) => {
-    if (!m.categoria_id) return;
+  msFam.forEach((m) => {
+    if (!m.categoria_id || profCat(B.catPor[m.categoria_id])) return;
     const k = m.categoria_id + '|' + cicloDe(m.data);
     gastoPor[k] = (gastoPor[k] || 0) - m.valor;
   });
+  msProf.forEach((m) => {
+    if (!m.categoria_id || !profCat(B.catPor[m.categoria_id])) return;
+    const k = m.categoria_id + '|' + cicloDe(m.data);
+    gastoPor[k] = (gastoPor[k] || 0) - m.valor;
+  });
+  const ms = msFam.filter((m) => !profCat(B.catPor[m.categoria_id])).concat(msProf.filter((m) => profCat(B.catPor[m.categoria_id])));
   const g = (cat, mes) => cent(gastoPor[cat + '|' + mes] || 0);
   const ano = ym.slice(0, 4);
   const linhas = os.map((o) => {
@@ -500,6 +521,7 @@ async function orcamentos(ym, f, B, msPre) {
     const media6 = cent(mesesAte(somaMes(ym, -1), 6).reduce((s, x) => s + g(o.categoria_id, x), 0) / 6);
     return {
       id: o.id, categoria_id: o.categoria_id, grupo: c.grupo, nome: c.nome, natureza: c.natureza, fixa: c.fixa,
+      ambito: profCat(c) ? 'profissional' : 'pessoal',
       mensal, acumula: o.acumula, favorito: Boolean(o.favorito), gasto, acumulado: cent(acumulado), disponivel: cent(mensal + acumulado - gasto),
       pct: mensal ? Math.round(gasto / mensal * 100) : 0,
       ano_gasto: cent(mesesAno.reduce((s, x) => s + g(o.categoria_id, x), 0)), ano_orcado: cent(mensal * mesesAno.length),
@@ -513,9 +535,9 @@ async function orcamentos(ym, f, B, msPre) {
   const sem = Object.keys(semOrc).map((k) => {
     const c = B.catPor[k];
     const media6 = c ? cent(mesesAte(somaMes(ym, -1), 6).reduce((s, x) => s + g(c.id, x), 0) / 6) : 0;
-    return { categoria_id: c ? c.id : null, nome: c ? c.grupo + ' › ' + c.nome : 'Sem categoria', gasto: cent(semOrc[k]), media6 };
+    return { categoria_id: c ? c.id : null, nome: c ? c.grupo + ' › ' + c.nome : 'Sem categoria', gasto: cent(semOrc[k]), media6, ambito: profCat(c) ? 'profissional' : 'pessoal' };
   }).sort((a, b) => b.gasto - a.gasto);
-  return { linhas, sem, mes: ym, periodo: periodoCiclo(ym) };
+  return { linhas, sem, mes: ym, periodo: periodoCiclo(ym), grupos_fav: gruposFav };
 }
 
 /* ---------------- resumo ---------------- */
@@ -2538,6 +2560,17 @@ function instalar(app) {
       if (sets.length) { vals.push(req.params.id); await query('UPDATE fin_orcamentos SET ' + sets.join(', ') + ' WHERE id = $' + vals.length, vals); }
       res.json({ ok: true });
     } catch (e) { falha(res, e, 'o orçamento'); }
+  });
+  /* A estrela de uma categoria inteira (o grupo). */
+  app.post('/api/financas/orcamentos/grupo-favorito', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const grupo = String(b.grupo || '').trim();
+      if (!grupo) throw erro(400, 'Falta a categoria.');
+      if (b.favorito) await query('INSERT INTO fin_orc_grupo_fav (grupo) VALUES ($1) ON CONFLICT DO NOTHING', [grupo]);
+      else await query('DELETE FROM fin_orc_grupo_fav WHERE grupo = $1', [grupo]);
+      res.json({ ok: true });
+    } catch (e) { falha(res, e, 'o favorito'); }
   });
   app.delete('/api/financas/orcamentos/:id(\\d+)', async (req, res) => {
     try { await query('DELETE FROM fin_orcamentos WHERE id = $1', [req.params.id]); res.json({ ok: true }); }

@@ -402,3 +402,10 @@ CREATE TABLE IF NOT EXISTS fin_sug_nao (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (tipo, movimento_id, alvo_id)
 );
+
+-- Favorito de uma categoria inteira (13 dez 2026): a estrela no grupo do
+-- orcamento (ex.: «Transportes») mostra o total do grupo no Hoje.
+CREATE TABLE IF NOT EXISTS fin_orc_grupo_fav (
+  grupo      TEXT PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

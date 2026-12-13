@@ -1963,6 +1963,25 @@ function fnNovoMovimento(){
 /* ======================= ORÇAMENTOS ======================= */
 /* A estrela de cada orcamento (11 nov): os favoritos aparecem sempre no
    cartao do Orcamento do Hoje. Muda logo no ecra e grava por tras. */
+/* A estrela de uma categoria inteira: o grupo aparece no Hoje com o total
+   de todas as suas subcategorias. */
+function fnOrcEstrelaGrupo(g, favs){
+  var on = favs.indexOf(g) >= 0;
+  var b = h('button', { type: 'button', class: 'fn-estrela' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false',
+    title: on ? 'Tirar a categoria toda dos favoritos do Hoje' : 'Mostrar a categoria toda no Hoje', 'aria-label': (on ? 'Tirar ' : 'Pôr ') + g + ' nos favoritos' }, on ? '\u2605' : '\u2606');
+  b.addEventListener('click', function(e){
+    e.stopPropagation();
+    var novo = !on; on = novo;
+    b.textContent = novo ? '\u2605' : '\u2606'; b.classList.toggle('on', novo); b.setAttribute('aria-pressed', novo ? 'true' : 'false');
+    if (novo) favs.push(g); else favs.splice(favs.indexOf(g), 1);
+    fnApi('/api/financas/orcamentos/grupo-favorito', 'POST', { grupo: g, favorito: novo }).then(function(){
+      Object.keys(FN.cache).forEach(function(k){ if (k.indexOf('orc|') === 0) delete FN.cache[k]; });
+      if (window.HO) HO.lido = 0;
+      toast(novo ? g + ' (a categoria toda) aparece agora no Hoje.' : g + ' saiu dos favoritos do Hoje.');
+    }, function(err){ on = !novo; b.textContent = on ? '\u2605' : '\u2606'; b.classList.toggle('on', on); fnErro(err); });
+  });
+  return b;
+}
 function fnOrcEstrela(l){
   var b = h('button', { type: 'button', class: 'fn-estrela' + (l.favorito ? ' on' : ''), 'aria-pressed': l.favorito ? 'true' : 'false',
     title: l.favorito ? 'Tirar dos favoritos do Hoje' : 'Mostrar sempre no Hoje', 'aria-label': (l.favorito ? 'Tirar ' : 'Pôr ') + l.nome + ' nos favoritos' }, l.favorito ? '\u2605' : '\u2606');
@@ -2024,13 +2043,15 @@ function fn_financas_orcamentos(corpo){
     if (!d.linhas.length){ corpo.appendChild(fnCard('Orçamentos', null, [fnVazio('Ainda sem orçamentos.', 'Um orçamento é quanto se pode gastar por mês numa categoria. Pode acumular: o que sobra passa para o mês seguinte.', [fnBtn('+ Orçamento', function(){ fnOrcJanela(); }, 'primary')])])); }
     else {
       var ano = FN.orcVista === 'ano';
+      var favG = d.grupos_fav || [];
+      var tabela = function(linhas){
       var tb = h('tbody');
       var porGrupo = {};
-      d.linhas.forEach(function(l){ var g = l.natureza === 'despesa' ? l.grupo : 'Metas de poupança'; (porGrupo[g] = porGrupo[g] || []).push(l); });
+      linhas.forEach(function(l){ var g = l.natureza === 'despesa' ? l.grupo : 'Metas de poupança'; (porGrupo[g] = porGrupo[g] || []).push(l); });
       Object.keys(porGrupo).sort(function(a, b){ return a === 'Metas de poupança' ? 1 : b === 'Metas de poupança' ? -1 : 0; }).forEach(function(g){
         var ls = porGrupo[g];
         var so = ls.reduce(function(s, l){ return s + (ano ? l.ano_orcado : l.mensal); }, 0), sg = ls.reduce(function(s, l){ return s + (ano ? l.ano_gasto : l.gasto); }, 0);
-        tb.appendChild(h('tr', { class: 'grp' }, [h('td', { colspan: 2 }, g), h('td', { class: 'r' }, fnEur(so)), h('td', { class: 'r' }, fnEur(sg)), h('td'), h('td', { class: 'r' }, fnEur(so - sg)), h('td'), h('td'), h('td')]));
+        tb.appendChild(h('tr', { class: 'grp' }, [h('td', { colspan: 2 }, [g === 'Metas de poupança' ? null : fnOrcEstrelaGrupo(g, favG), g]), h('td', { class: 'r' }, fnEur(so)), h('td', { class: 'r' }, fnEur(sg)), h('td'), h('td', { class: 'r' }, fnEur(so - sg)), h('td'), h('td'), h('td')]));
         ls.forEach(function(l){
           var o = ano ? l.ano_orcado : l.mensal, gg = ano ? l.ano_gasto : l.gasto, pct = o ? Math.round(gg / o * 100) : 0;
           var meta = l.natureza !== 'despesa';
@@ -2046,9 +2067,20 @@ function fn_financas_orcamentos(corpo){
           ]));
         });
       });
-      corpo.appendChild(h('div', { class: 'card', style: 'padding:6px 10px' }, [h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:860px' }, [
+      return h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:860px' }, [
         h('thead', null, [h('tr', null, [h('th', null, 'Categoria'), h('th', null, 'Tipo'), h('th', { class: 'r' }, ano ? 'Orçado no ano' : 'Orçado'), h('th', { class: 'r' }, ano ? 'Gasto no ano' : 'Gasto'),
-          h('th', null, 'Usado'), h('th', { class: 'r' }, 'Disponível'), h('th', { class: 'r' }, 'Acumulado'), h('th', null, '12 meses'), h('th')])]), tb])])]));
+          h('th', null, 'Usado'), h('th', { class: 'r' }, 'Disponível'), h('th', { class: 'r' }, 'Acumulado'), h('th', null, '12 meses'), h('th')])]), tb])]);
+      };
+      /* Familiar e profissional em quadros separados, cada um com o seu total. */
+      var fam = d.linhas.filter(function(l){ return l.ambito !== 'profissional'; }), prof = d.linhas.filter(function(l){ return l.ambito === 'profissional'; });
+      [['Orçamento familiar', fam], ['Orçamento profissional', prof]].forEach(function(sx){
+        if (!sx[1].length) return;
+        var dsp = sx[1].filter(function(l){ return l.natureza === 'despesa'; });
+        var o2 = dsp.reduce(function(s, l){ return s + (ano ? l.ano_orcado : l.mensal); }, 0), g2 = dsp.reduce(function(s, l){ return s + Math.max(0, ano ? l.ano_gasto : l.gasto); }, 0);
+        corpo.appendChild(h('div', { class: 'card', style: 'padding:6px 10px;margin-bottom:12px' }, [
+          h('header', null, [h('h3', null, sx[0]), h('span', { class: 'mono' }, 'orçado ' + fnEur0(o2) + ' · gasto ' + fnEur0(g2) + (o2 ? ' · ' + Math.round(g2 / o2 * 100) + '%' : ''))]),
+          tabela(sx[1])]));
+      });
     }
     if (d.sem.length){
       var l = h('div', { class: 'fn-lista' });
@@ -2425,8 +2457,8 @@ function fnOrcSugerirJanela(){
     'Gasto por mês de ' + fnMesCurto(ini) + ' a ' + fnMesCurto(fim) + ', por categoria e subcategoria. A sugestão é a média arredondada aos 5 €; nas despesas fixas, o valor de um mês em que se pagou. Escolhe as linhas que queres mudar; podes acertar o valor antes de aplicar.'), area], [], { largo: true });
   j.mod.classList.add('fn-sugmod');
   Promise.all([
-    apiGestao('/api/financas/movimentos?de=' + ini + '-01&ate=' + fim + '-' + new Date(Number(fim.slice(0, 4)), Number(fim.slice(5, 7)), 0).getDate() + '&limite=50000&ambito=pessoal'),
-    apiGestao('/api/financas/orcamentos')
+    apiGestao('/api/financas/movimentos?de=' + ini + '-01&ate=' + fim + '-' + new Date(Number(fim.slice(0, 4)), Number(fim.slice(5, 7)), 0).getDate() + '&limite=50000&ambito=tudo'),
+    apiGestao('/api/financas/orcamentos?ambito=' + (FN.ambito || 'tudo'))
   ]).then(function(r){
     clear(area);
     var ms = r[0].movimentos || [], orc = {};
@@ -2434,9 +2466,18 @@ function fnOrcSugerirJanela(){
     var meses = []; for (var k = ini; k <= fim; k = fnSomaMes(k, 1)) meses.push(k);
     var comDados = meses.filter(function(m){ return ms.some(function(x){ return x.data.slice(0, 7) === m; }); });
     var n = Math.max(1, comDados.length);
-    var cats = FN.base.categorias.filter(function(c){ return c.natureza === 'despesa' && c.ativo !== false; });
+    /* Familiar ou profissional, como na página: as familiares contam só as
+       contas pessoais; as profissionais contam todas. */
+    var amb = FN.ambito || 'tudo';
+    var cats = FN.base.categorias.filter(function(c){
+      if (c.natureza !== 'despesa' || c.ativo === false) return false;
+      var p = fnCatProf(c); return amb === 'profissional' ? p : amb === 'pessoal' ? !p : amb !== 'investimentos';
+    });
+    var contaPes = {}; FN.base.contas.forEach(function(c){ contaPes[c.id] = c.pessoal && c.tipo !== 'investimento'; });
+    var catPor = {}; FN.base.categorias.forEach(function(c){ catPor[c.id] = c; });
     var por = {};
-    ms.forEach(function(x){ if (!x.categoria_id || x.natureza !== 'despesa') return; var c = por[x.categoria_id] = por[x.categoria_id] || {}; var mo = x.data.slice(0, 7); c[mo] = (c[mo] || 0) - Number(x.valor); });
+    ms.forEach(function(x){ if (!x.categoria_id || x.natureza !== 'despesa') return;
+      if (!fnCatProf(catPor[x.categoria_id]) && !contaPes[x.conta_id]) return; var c = por[x.categoria_id] = por[x.categoria_id] || {}; var mo = x.data.slice(0, 7); c[mo] = (c[mo] || 0) - Number(x.valor); });
     var r5 = function(v){ return v > 0 ? Math.ceil(v / 5) * 5 : 0; };
     var linhas = cats.map(function(c){
       var v = comDados.map(function(m){ return Math.max(0, (por[c.id] || {})[m] || 0); });
@@ -2501,4 +2542,17 @@ function fnOrcSugerirJanela(){
     area.appendChild(h('div', { class: 'fn-acoes', style: 'justify-content:space-between;margin-top:10px' }, [h('label', { class: 'fn-check' }, [todas, 'Todas']), totais, aplicar]));
     recontar();
   }, function(e){ clear(area); area.appendChild(fnVazio('Não foi possível ler.', e.message)); });
+}
+
+/* Uma categoria é profissional se for da área Profissional (Crédito Agrícola,
+   Cúpula Arejada…) ou do grupo «Negócio …»/«Profissional» — a mesma regra do
+   servidor para separar o orçamento familiar do profissional. */
+function fnCatProf(c){
+  if (!c) return false;
+  if (/^(Negócio|Profissional)/i.test(c.grupo || '')) return true;
+  var cs = (window.G && (G.contextos || G.contexts)) || [], por = {};
+  cs.forEach(function(x){ por[x.id] = x; });
+  var x = por[c.context_id], n = 0;
+  while (x && x.parent_id && n++ < 10) x = por[x.parent_id];
+  return Boolean(x && /profiss/i.test(x.name || ''));
 }
