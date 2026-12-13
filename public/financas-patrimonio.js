@@ -412,10 +412,22 @@ function fnRepresQuadro(corpo){
       if (!x.cartao && ['adiantado', 'apresentado', ''].indexOf(x.estado) >= 0) e.porReceber += x.total;
     });
     var tb = h('tbody');
+    FN.represAberta = FN.represAberta || {};
     Object.keys(porEmp).forEach(function(k){
       var e = porEmp[k];
-      tb.appendChild(h('tr', null, [
-        h('td', null, [h('b', { style: 'font-weight:500' }, e.nome), h('small', { style: 'display:block' }, e.n + (e.n === 1 ? ' movimento' : ' movimentos'))]),
+      /* Cada empresa abre-se para mostrar as despesas uma a uma. */
+      var aberta = Boolean(FN.represAberta[k]);
+      var seta = h('span', { class: 'fn-muted', style: 'display:inline-block;width:14px' }, aberta ? '▾' : '▸');
+      var det = h('tr', { style: aberta ? '' : 'display:none' }, [h('td', { colspan: '6', style: 'padding:0 0 10px 18px;background:var(--line-soft)' })]);
+      var abrir = function(){
+        aberta = !aberta; FN.represAberta[k] = aberta;
+        seta.textContent = aberta ? '▾' : '▸';
+        det.style.display = aberta ? '' : 'none';
+        if (aberta && !det._lido) fnRepresDetalhe(det.firstChild, k, det);
+      };
+      if (aberta) setTimeout(function(){ fnRepresDetalhe(det.firstChild, k, det); }, 0);
+      tb.appendChild(h('tr', { style: 'cursor:pointer', title: 'Ver as despesas', onclick: abrir }, [
+        h('td', null, [seta, h('b', { style: 'font-weight:500' }, e.nome), h('small', { style: 'display:block;margin-left:14px' }, e.n + (e.n === 1 ? ' movimento' : ' movimentos'))]),
         h('td', { class: 'r' }, fnEur(e.cartao)),
         h('td', { class: 'r' }, fnEur(e.bolso)),
         h('td', { class: 'r' }, h('b', null, fnEur(e.cartao + e.bolso))),
@@ -423,6 +435,7 @@ function fnRepresQuadro(corpo){
           e.desde && e.porApres > 0.005 ? h('small', { class: 'fn-muted', style: 'display:block' }, 'desde ' + fnData(e.desde)) : null]),
         h('td', { class: 'r' + (e.porReceber > 0.005 ? ' fn-good' : '') }, fnEur(e.porReceber))
       ]));
+      tb.appendChild(det);
     });
     cx.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:680px' }, [
       h('thead', null, [h('tr', null, [h('th', null, 'Empresa'), h('th', { class: 'r' }, 'Cartão da empresa'),
@@ -433,6 +446,57 @@ function fnRepresQuadro(corpo){
       fnBtn('Ver as que faltam apresentar', function(){ FN.mov.estado = 'reembolsar'; FN.mov.categoria = ''; FN.mov.sinal = ''; FN.mov.periodo = 'tudo'; fnIr('movimentos'); }, 'small')]));
   }, function(e){ clear(cx); cx.appendChild(h('header', null, [h('h3', null, 'Despesas de representação')]));
     cx.appendChild(h('p', { class: 'fn-nota' }, 'Não foi possível ler: ' + e.message)); });
+}
+
+/* As despesas de representação de uma empresa, uma a uma: as que faltam
+   apresentar (ou receber) primeiro. Carregar numa abre o movimento. */
+var FN_REPRES_ESTADO = { adiantado: ['Adiantado', 'warn'], registada: ['Por apresentar', 'warn'], apresentado: ['Apresentado · por receber', 'tr'],
+  apresentada: ['Apresentada', 'good'], reembolsado: ['Reembolsado', 'good'], '': ['Sem estado', ''] };
+function fnRepresDetalhe(td, empresa, tr){
+  tr._lido = true;
+  clear(td);
+  td.appendChild(h('p', { class: 'fn-nota', style: 'padding:8px' }, 'A ler…'));
+  apiGestao('/api/financas/representacao/' + empresa).then(function(r){
+    clear(td);
+    var ms = r.movimentos || [];
+    var fechada = function(m){ return m.estado === 'reembolsado' || m.estado === 'apresentada'; };
+    var abertas = ms.filter(function(m){ return !fechada(m); }), fechadas = ms.filter(fechada);
+    var linha = function(m){
+      var est = FN_REPRES_ESTADO[m.estado] || [m.estado, ''];
+      return h('tr', { style: 'cursor:pointer', title: 'Abrir o movimento', onclick: function(ev){
+        ev.stopPropagation();
+        apiGestao('/api/financas/movimentos?de=' + m.data + '&ate=' + m.data + '&limite=500').then(function(x){
+          var mv = (x.movimentos || []).filter(function(y){ return y.id === m.id; })[0];
+          if (mv) fnMovJanela(mv); else fnAviso('Não encontrei o movimento.');
+        }, fnErro);
+      } }, [
+        h('td', { class: 'mono', style: 'white-space:nowrap' }, fnData(m.data)),
+        h('td', null, [h('span', null, m.nome), m.entidade ? h('small', { class: 'fn-muted', style: 'display:block' }, m.entidade) : null]),
+        h('td', null, h('small', null, (m.cartao ? 'Cartão da empresa' : 'Do meu bolso') + (m.conta ? ' · ' + m.conta : ''))),
+        h('td', null, h('span', { class: 'fn-pill ' + est[1] }, est[0])),
+        h('td', null, m.talao ? h('small', { class: 'fn-good' }, 'com talão') : h('small', { class: 'fn-bad' }, 'sem talão')),
+        h('td', { class: 'r mono' }, fnEur(m.valor))
+      ]);
+    };
+    var tabela = function(lista, titulo){
+      var soma = lista.reduce(function(t, m){ return t + m.valor; }, 0);
+      return h('div', { style: 'padding:6px 8px 0' }, [
+        h('div', { class: 'mono', style: 'font-size:.75rem;margin:4px 0' }, titulo + ' · ' + lista.length + ' · ' + fnEur(soma)),
+        h('table', { class: 'fn-tab', style: 'min-width:640px;background:var(--surface);table-layout:fixed;width:100%' }, [
+          h('colgroup', null, ['78px', 'auto', '250px', '190px', '90px', '110px'].map(function(w){ return h('col', { style: w === 'auto' ? '' : 'width:' + w }); })),
+          h('tbody', null, lista.map(linha))])]);
+    };
+    if (!ms.length) { td.appendChild(h('p', { class: 'fn-nota', style: 'padding:8px' }, 'Sem despesas.')); return; }
+    if (abertas.length) td.appendChild(tabela(abertas, 'Em aberto'));
+    if (fechadas.length) {
+      var mais = h('div', { style: 'display:none' }, [tabela(fechadas, 'Já tratadas')]);
+      td.appendChild(abertas.length ? h('div', { style: 'padding:6px 8px' }, [h('button', { class: 'fn-pill', onclick: function(ev){
+        ev.stopPropagation(); mais.style.display = mais.style.display === 'none' ? '' : 'none';
+        this.textContent = mais.style.display === 'none' ? 'Ver as já tratadas (' + fechadas.length + ')' : 'Esconder as já tratadas'; } }, 'Ver as já tratadas (' + fechadas.length + ')')]) : null);
+      if (!abertas.length) mais.style.display = '';
+      td.appendChild(mais);
+    }
+  }, function(e){ clear(td); td.appendChild(h('p', { class: 'fn-nota', style: 'padding:8px' }, 'Não foi possível ler: ' + e.message)); tr._lido = false; });
 }
 
 function fnCcGrupos(corpo){
