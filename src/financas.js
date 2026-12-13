@@ -1682,7 +1682,8 @@ function instalar(app) {
         else if (q.categoria) add('m.categoria_id = ?', Number(q.categoria));
       }
       if (q.projeto && !soEstes.length) add('m.project_id = ?', Number(q.projeto));
-      if (q.evento && !soEstes.length) add('m.event_id = ?', Number(q.evento));
+      if (q.evento === 'todos' && !soEstes.length) add('m.event_id IS NOT NULL AND ?::int = 1', 1);
+      else if (q.evento && !soEstes.length) add('m.event_id = ?', Number(q.evento));
       if (q.pessoa && !soEstes.length) add('? = ANY(m.person_ids)', Number(q.pessoa));
       /* Credor ou devedor: tudo o que liga este movimento a uma conta corrente
          - a parte que lhe cabe numa conta dividida, o acerto que a saldou, ou

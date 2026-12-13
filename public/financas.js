@@ -36,7 +36,7 @@ var FN = {
 function fnGuardar(){ try { localStorage.setItem('fnEstado', JSON.stringify({ aba: FN.aba, ambito: FN.ambito })); } catch (e) {} }
 
 var FN_ABAS = {
-  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['iban','Contas bancárias'],['orcamentos','Orçamentos'],['analise','Análise'],['relatorios','Relatórios'],['partilhadas','Contas partilhadas'],['categorias','Categorias & IA']],
+  financas: [['resumo','Resumo'],['movimentos','Movimentos'],['iban','Contas bancárias'],['orcamentos','Orçamentos'],['analise','Análise'],['eventos','Eventos'],['relatorios','Relatórios'],['partilhadas','Contas partilhadas'],['categorias','Categorias & IA']],
   patrimonio: [['visao','Visão geral'],['contas','Contas'],['bens','Bens & dívidas'],['area','Tarefas & papéis']]
 };
 /* Páginas sem separador próprio: abrem-se por um botão e o separador que
