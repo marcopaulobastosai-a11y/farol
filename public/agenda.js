@@ -911,6 +911,24 @@ function agIrDia(k){
   AG.mini = new Date(AG.cur.getFullYear(), AG.cur.getMonth(), 1);
   agRender();
 }
+/* Carregar num dia abre o menu de criar: evento, tarefa, pagamento,
+   lembrete ou nota, todos ja com esse dia. */
+function agMenuCriar(k){
+  var cel = document.querySelector('[data-largar="' + k + '"]');
+  if (!cel || typeof tfMenu !== 'function') return;
+  var dia = agDia(k), rot = dia.getDate() + ' ' + AG_MS[dia.getMonth()];
+  var nv = function(tipo){ return function(){ if (typeof nvJanela === 'function') nvJanela(tipo, null, { due_on: k }); else toast('As tarefas ainda estão a carregar.'); }; };
+  tfMenu(cel, [
+    ['Criar a ' + rot + ':', function(){}, 'ag-menu-tit'],
+    ['Evento', function(){ agNovo(k); }],
+    ['Tarefa', nv('tarefa')],
+    ['Pagamento', nv('pagamento')],
+    ['Lembrete', nv('lembrete')],
+    ['Nota', nv('nota')]
+  ]);
+  var m = document.querySelector('.tf-menu');
+  if (m){ var tt = m.querySelector('.ag-menu-tit'); if (tt){ tt.disabled = true; tt.style.cssText = 'font-size:.75rem;color:var(--muted,#888);cursor:default;background:none'; } }
+}
 function agNovo(dia, hora, pessoa){
   if (typeof evJanela !== 'function'){ toast('A janela de eventos ainda não está pronta.'); return; }
   evJanela(null, { day: dia || agKey(AG.sel), at: hora || null, person_id: pessoa ? Number(pessoa) : null });
@@ -945,7 +963,15 @@ function agLigar(v){
       if (AG.view === 'lista') AG.range = null;
       return agRender();
     }
-    if ((b = t.closest('[data-dia]'))){ AG.sel = agDia(b.dataset.dia); AG.item = null; return agRender(); }
+    if ((b = t.closest('[data-dia]'))){
+      AG.sel = agDia(b.dataset.dia); AG.item = null;
+      var k = b.dataset.dia, eCel = Boolean(b.dataset.largar);
+      agRender();
+      /* Um dia do calendario (nao o mini nem o ano): o menu do que se quer
+         criar nesse dia. */
+      if (eCel) agMenuCriar(k);
+      return;
+    }
     if ((b = t.closest('[data-ficha]'))){
       ev.preventDefault();
       if (typeof fiAbrir === 'function') return fiAbrir(Number(b.dataset.ficha));
