@@ -468,18 +468,26 @@ function fnCcGrupos(corpo){
     else if (!vis.length) cartao.appendChild(fnVazio(FN.ccEstado === 'aberta' ? 'Nada em aberto.' : 'Nenhuma aqui.', 'Muda o filtro acima para ver as outras.'));
     else cartao.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab', style: 'min-width:560px' }, [
       h('thead', null, [h('tr', null, [h('th', null, 'Grupo'), h('th', null, 'Quem deve o quê'), h('th', null, 'Último'), h('th', { class: 'r' }, 'Saldo')])]), tb])]));
-    cartao.appendChild(h('p', { class: 'fn-nota', style: 'padding:6px 8px 2px' }, 'Positivo: devem-te. Negativo: deves tu. O saldo é o do Splitwise.'));
-    linha.appendChild(cartao);
-    var painel = h('div', { class: 'card fn-painel' });
-    var ab = cs.filter(function(c){ return c.id === FN.ccConta; })[0];
-    if (ab) fnPainelConta(painel, ab, d); else painel.appendChild(h('p', { class: 'fn-nota' }, 'Escolhe um grupo para ver quem deve o quê, os movimentos e lançar acertos.'));
-    linha.appendChild(painel);
-    corpo.appendChild(linha);
     var esc = (d.contas || []).filter(function(c){ return !c.ativo; });
-    if (esc.length) corpo.appendChild(h('p', { class: 'fn-nota' }, 'Escondidas: ' + esc.map(function(c){ return c.nome; }).join(', ') + '.'));
-    /* As despesas de representação vêm depois dos grupos: o número que
-       importa («por apresentar») já está lá em cima. */
-    if (FN.ccRepres) fnRepresQuadro(corpo);
+    var ab = cs.filter(function(c){ return c.id === FN.ccConta; })[0];
+    cartao.appendChild(h('p', { class: 'fn-nota', style: 'padding:6px 8px 2px' }, 'Positivo: devem-te. Negativo: deves tu. O saldo é o do Splitwise.' +
+      (ab ? '' : ' Carrega num grupo para ver os movimentos e lançar acertos.') +
+      (esc.length ? ' Escondidas: ' + esc.map(function(c){ return c.nome; }).join(', ') + '.' : '')));
+    /* À esquerda, os grupos e, por baixo, as despesas de representação; à
+       direita, o painel do grupo aberto (sem grupo aberto, a esquerda ocupa
+       a largura toda). */
+    var esq = h('div', { style: 'flex:999 1 560px;min-width:0;display:flex;flex-direction:column;gap:14px' });
+    cartao.style.margin = '0';
+    esq.appendChild(cartao);
+    if (FN.ccRepres) fnRepresQuadro(esq);
+    linha.appendChild(esq);
+    /* O painel só aparece com um grupo aberto. */
+    if (ab) {
+      var painel = h('div', { class: 'card fn-painel' });
+      fnPainelConta(painel, ab, d);
+      linha.appendChild(painel);
+    }
+    corpo.appendChild(linha);
   });
 }
 
@@ -1938,7 +1946,8 @@ window.fn_financas_partilhadas = function(corpo){
       fnApi('/api/financas/cc/sincronizar', 'POST', {}).then(function(r){ fnAviso(r.lidas + ' despesas lidas.'); FN.cache = {}; fnRender('financas'); }, function(x){ if (b) b.disabled = false; fnErro(x); }); }, 'small'));
     botoes.appendChild(fnBtn('+ Grupo', function(){ fnGrupoNovoJanela(d); }, 'primary small'));
   }, function(){});
-  var sub = h('div');
+  /* Os quadros da vista com o mesmo espaço entre si que o resto das Finanças. */
+  var sub = h('div', { style: 'display:flex;flex-direction:column;gap:14px' });
   corpo.appendChild(sub);
   if (FN.ptVista === 'despesas') fnPtDespesas(sub); else fnCcGrupos(sub);
 };
@@ -1970,13 +1979,14 @@ function fnGrupoNovoJanela(d){
 function fnForaDoSplitwise(corpo){
   var cx = h('div');
   corpo.appendChild(cx);
+  cx.style.display = 'contents';
   apiGestao('/api/financas/cc/fora-do-splitwise').then(function(r){
     var ps = (r.pessoas || []).filter(function(p){ return p.ativo || p.n; });
-    if (!ps.length) return;
+    if (!ps.length) { if (cx.parentNode) cx.parentNode.removeChild(cx); return; }
     var n = ps.reduce(function(t, p){ return t + p.n; }, 0);
     /* Na página fica só uma linha de aviso; a tabela abre numa janela. */
     var card = h('div');
-    cx.appendChild(h('div', { class: 'fn-faixa' }, [h('span', { class: 'fn-pill warn' }, 'Por passar'),
+    cx.appendChild(h('div', { class: 'fn-faixa', style: 'margin:0' }, [h('span', { class: 'fn-pill warn' }, 'Por passar'),
       h('span', { class: 'g' }, [h('b', null, ps.length + (ps.length === 1 ? ' pessoa ou empresa' : ' pessoas ou empresas') + ' ainda fora do Splitwise'),
         h('span', { class: 'fn-muted' }, ' · ' + n + ' lançamentos: ' + ps.map(function(p){ return p.nome; }).slice(0, 4).join(', ') + (ps.length > 4 ? '…' : ''))]),
       fnBtn('Resolver', function(){ FN.foraJan = fnJanela('Ainda fora do Splitwise', [card], [], { largo: true }); }, 'small')]));
