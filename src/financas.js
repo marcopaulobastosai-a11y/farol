@@ -29,6 +29,24 @@ const multer = require('multer');
 const { query } = require('./db');
 const imp = require('./financas-import');
 const cc = require('./financas-cc');
+
+/* Uma despesa de representacao paga do bolso do Marco tem de ficar a dever
+   no grupo da empresa no Splitwise. Quem marca a empresa por outro caminho
+   (lote, edicao do movimento) nao passava pela divisao: o jantar de Natal da
+   DIS ficou de fora dos 868,20 € por receber. So se divide o que ainda nao
+   tem divisao nenhuma, para nao desfazer uma partilha que ja exista. */
+async function representacaoNoBolso(ids) {
+  const ms = await all(
+    `SELECT m.id, m.valor, m.repres_empresa_id, m.repres_estado FROM fin_movimentos m JOIN fin_contas c ON c.id = m.conta_id
+      WHERE m.id = ANY($1::int[]) AND m.repres_empresa_id IS NOT NULL AND m.valor < 0
+        AND (c.empresa_id IS NULL OR c.empresa_id <> m.repres_empresa_id)
+        AND NOT EXISTS (SELECT 1 FROM fin_mov_partes pt WHERE pt.movimento_id = m.id)`, [ids.map(Number)]);
+  for (const m of ms) {
+    await cc.dividir(m.id, { outros: [{ pessoa_id: m.repres_empresa_id, valor: Math.abs(Number(m.valor)) }], manter_categoria: true });
+    await query('UPDATE fin_movimentos SET repres_empresa_id = $1, repres_estado = $2 WHERE id = $3', [m.repres_empresa_id, m.repres_estado, m.id]);
+  }
+}
+
 /* A minha parte do que outros pagaram no Splitwise chega como movimento
    novo: categoriza-se como os do banco. */
 cc.depoisDaMinhaParte = (ids) => categorizar(ids);
@@ -1759,6 +1777,7 @@ function instalar(app) {
       }
       if (sets.length) { vals.push(m.id); await query('UPDATE fin_movimentos SET ' + sets.join(', ') + ' WHERE id = $' + vals.length, vals); }
       if (b.person_ids !== undefined || b.person_id !== undefined) cc.refazerPartilhasDe([m.id]).catch(() => {});
+      if (b.repres_empresa_id) await representacaoNoBolso([m.id]);
       if (b.categoria_id !== undefined) await cc.categoriaDaMinhaParte(m.id, b.categoria_id || null);
       if (b.cc_pessoa_id !== undefined) {
         await cc.ligarMovimento(m.id, b.cc_pessoa_id || null);
@@ -1811,6 +1830,7 @@ function instalar(app) {
       if (!sets.length) return res.json({ feitos: 0 });
       const r = await all('UPDATE fin_movimentos SET ' + sets.join(', ') + ' WHERE id = ANY($1::int[]) RETURNING id', vals);
       if (b.person_ids !== undefined || b.person_id !== undefined) cc.refazerPartilhasDe(ids).catch(() => {});
+      if (b.repres_empresa_id) await representacaoNoBolso(ids);
       res.json({ feitos: r.length });
     } catch (e) { falha(res, e, 'os movimentos'); }
   });
