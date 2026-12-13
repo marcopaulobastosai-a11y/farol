@@ -286,12 +286,12 @@ html body.mn-on .rail .nav .btn.btn.primary:hover{color:var(--ambar-ink)}
   body.mn-on .fn-movtab td:nth-child(1){order:0;flex:0 0 22px}
   body.mn-on .fn-movtab td:nth-child(4){order:1;flex:1 1 calc(100% - 150px);min-width:0;font-size:.875rem;color:var(--ink);font-weight:600}
   body.mn-on .fn-movtab td:nth-child(4) *{white-space:normal;overflow:visible;text-overflow:clip;max-width:none}
-  body.mn-on .fn-movtab td:nth-child(6){order:2;flex:none;font-size:.875rem;font-weight:700;color:var(--ink)}
+  body.mn-on .fn-movtab td:nth-child(5){order:2;flex:none;font-size:.875rem;font-weight:700;color:var(--ink)}
   body.mn-on .fn-movtab td:nth-child(2){order:3;margin-left:32px}
   body.mn-on .fn-movtab td:nth-child(3){order:4}
-  body.mn-on .fn-movtab td:nth-child(8){order:5}
-  body.mn-on .fn-movtab td:nth-child(9){order:6}
-  body.mn-on .fn-movtab td:nth-child(5),body.mn-on .fn-movtab td:nth-child(7),body.mn-on .fn-movtab td:nth-child(10),body.mn-on .fn-movtab td:nth-child(11){display:none}
+  body.mn-on .fn-movtab td:nth-child(7){order:5}
+  body.mn-on .fn-movtab td:nth-child(8){order:6}
+  body.mn-on .fn-movtab td:nth-child(6),body.mn-on .fn-movtab td:nth-child(9),body.mn-on .fn-movtab td:nth-child(10){display:none}
 
   /* Movimentos de uma area: o mesmo */
   body.mn-on .mo-tab table thead{display:none}
