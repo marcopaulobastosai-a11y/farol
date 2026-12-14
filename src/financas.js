@@ -2703,8 +2703,16 @@ function instalar(app) {
         desde: /^\d{4}-\d{2}$/.test(b.desde || '') ? b.desde : '',
         media: ['todos', '3', '6', '12'].indexOf(String(b.media)) >= 0 ? String(b.media) : 'todos',
         classe: {}, referencia: {}, extras: [],
-        margem: b.margem === null || b.margem === '' || b.margem === undefined ? null : Math.max(1, Math.min(100, Number(b.margem)))
+        margem: b.margem === null || b.margem === '' || b.margem === undefined ? null : Math.max(1, Math.min(100, Number(b.margem))),
+        /* Sem IVA (regime normal): vendas e custos pelo valor sem o IVA que se
+           liquida ou deduz; o DUC (IVA ao Estado) sai, e a retencao da renda,
+           que tambem se paga no DUC, junta-se a renda. */
+        semIva: b.semIva !== false,
+        ivaVendas: isFinite(Number(b.ivaVendas)) && b.ivaVendas !== '' && b.ivaVendas !== null ? Math.max(0, Math.min(30, Number(b.ivaVendas))) : 23,
+        ivaCat: {},
+        retencaoRenda: isFinite(Number(b.retencaoRenda)) && b.retencaoRenda !== '' && b.retencaoRenda !== null ? cent(Math.max(0, Number(b.retencaoRenda))) : 275
       };
+      Object.keys(b.ivaCat || {}).forEach((c) => { const v = Number(b.ivaCat[c]); if ([0, 6, 13, 23].indexOf(v) >= 0) cfg.ivaCat[Number(c)] = v; });
       Object.keys(b.classe || {}).forEach((c) => { if (['fixo', 'variavel', 'fora'].indexOf(b.classe[c]) >= 0) cfg.classe[Number(c)] = b.classe[c]; });
       Object.keys(b.referencia || {}).forEach((c) => { const v = Number(b.referencia[c]); if (isFinite(v) && v >= 0 && b.referencia[c] !== '' && b.referencia[c] !== null) cfg.referencia[Number(c)] = cent(v); });
       (b.extras || []).slice(0, 30).forEach((x) => { const v = Number(x.valor); if (String(x.nome || '').trim() && isFinite(v) && v > 0) cfg.extras.push({ nome: String(x.nome).trim().slice(0, 80), valor: cent(v) }); });

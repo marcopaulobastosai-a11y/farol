@@ -362,8 +362,19 @@ var RL_OP = { cfg: null, emp: null };
 function rlOpClasse(cfg, c){
   var id = c ? c.id : 0;
   if (cfg.classe && cfg.classe[id]) return cfg.classe[id];
+  /* Sem IVA, o DUC (o IVA entregue ao Estado) não é custo da operação. */
+  if (cfg.semIva !== false && c && /DUC/i.test(c.nome || '')) return 'fora';
   if (c && /obras|equipamento/i.test(c.nome || '')) return 'fora';
   return c && c.fixa ? 'fixo' : 'variavel';
+}
+/* A taxa de IVA dedutível de cada categoria: a da configuração, ou uma por
+   omissão — sem IVA os ordenados, a TSU, os seguros, as comissões, impostos
+   e taxas, a renda e os pagamentos a pessoas; 23 % o resto. */
+function rlOpIva(cfg, c){
+  var id = c ? c.id : 0;
+  if (cfg.ivaCat && cfg.ivaCat[id] != null) return cfg.ivaCat[id];
+  if (!c) return 0;
+  return /sal[aá]rio|tsu|segurança social|seguro|comiss|imposto|duc|registo|taxa|renda|ajuda|ordenado|formação/i.test(c.nome || '') ? 0 : 23;
 }
 function rlOperacao(corpo, d){
   var emp = d.ambito.slice(8);
@@ -371,7 +382,7 @@ function rlOperacao(corpo, d){
   corpo.appendChild(zona);
   var pCfg = RL_OP.cfg && RL_OP.emp === emp ? Promise.resolve(RL_OP.cfg) : apiGestao('/api/financas/breakeven/' + emp);
   Promise.all([pCfg, apiGestao('/api/financas/movimentos?ambito=tudo&limite=50000&de=' + d.de + '&ate=' + d.ate)]).then(function(rr){
-    var cfg = RL_OP.cfg = Object.assign({ desde: '', media: 'todos', classe: {}, referencia: {}, extras: [], margem: null }, rr[0] || {}); RL_OP.emp = emp;
+    var cfg = RL_OP.cfg = Object.assign({ desde: '', media: 'todos', classe: {}, referencia: {}, extras: [], margem: null, semIva: true, ivaVendas: 23, ivaCat: {}, retencaoRenda: 275 }, rr[0] || {}); RL_OP.emp = emp;
     rlOpDesenhar(zona, d, cfg, rr[1].movimentos || [], emp);
   }, function(e){ clear(zona); zona.appendChild(fnVazio('Não foi possível ler.', e.message)); });
 }
@@ -395,10 +406,12 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   var vendas = z(), fixos = z(), varis = z();
   var cats = {};   /* por categoria: classe, série mensal */
   var porCat = function(c, cl){ var id = c ? c.id : 0; return cats[id] = cats[id] || { id: id, nome: c ? c.nome : 'Por categorizar', classe: cl, v: z() }; };
+  var semIva = cfg.semIva !== false;
   ms.forEach(function(m){
     var i = ix[m.data.slice(0, 7)]; if (i === undefined) return;
     var c = catPor[m.categoria_id], v = Number(m.valor);
-    if (v > 0 && (!c || c.natureza === 'receita')) { vendas[i] += v; porCat(c, 'venda').v[i] += v; return; }
+    if (v > 0 && (!c || c.natureza === 'receita')) { if (semIva) v = v / (1 + (cfg.ivaVendas || 0) / 100); vendas[i] += v; porCat(c, 'venda').v[i] += v; return; }
+    if (semIva) v = v / (1 + rlOpIva(cfg, c) / 100);
     var cl = rlOpClasse(cfg, c);
     porCat(c, cl).v[i] -= v;
     if (cl === 'fixo') fixos[i] -= v; else if (cl === 'variavel') varis[i] -= v;
@@ -418,7 +431,10 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   var margemCalc = mV > 0 ? (mV - mVar) / mV : 0;
   var margem = cfg.margem != null ? cfg.margem / 100 : margemCalc;
   var fixasCat = Object.keys(cats).map(function(k){ return cats[k]; }).filter(function(c){ return c.classe === 'fixo'; });
-  var baseFixa = function(c){ return cfg.referencia && cfg.referencia[c.id] != null ? cfg.referencia[c.id] : med(c.v); };
+  /* A retenção na fonte da renda paga-se no DUC; sem o DUC, soma-se à renda. */
+  var eRenda = function(c){ return /renda/i.test(c.nome || ''); };
+  var retRenda = semIva && Object.keys(cats).some(function(k){ return cats[k].classe === 'fora' && /DUC/i.test(cats[k].nome); }) ? (cfg.retencaoRenda || 0) : 0;
+  var baseFixa = function(c){ return (cfg.referencia && cfg.referencia[c.id] != null ? cfg.referencia[c.id] : med(c.v)) + (eRenda(c) ? retRenda : 0); };
   var mFix = fixasCat.reduce(function(s, c){ return s + baseFixa(c); }, 0) + (cfg.extras || []).reduce(function(s, x){ return s + x.valor; }, 0);
   var be = margem > 0 ? mFix / margem : null;
   var pctM = function(x){ return String(Math.round(x * 1000) / 10).replace('.', ',') + ' %'; };
@@ -436,7 +452,7 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
       h('div', { class: 'be-regua' }, [
         h('i', { class: 'be-enche', style: 'width:' + Math.min(100, mV / escala * 100) + '%;background:' + cor }),
         be ? h('b', { class: 'be-marca', style: 'left:' + (be / escala * 100) + '%' }, [h('span', null, 'break-even ' + fnEur0(be))]) : null]),
-      h('div', { class: 'be-legenda' }, [h('span', null, 'Vendas médias ' + fnEur0(mV) + '/mês'), h('span', { class: 'fn-muted' }, mesesTxt + ' · ' + nM + (nM === 1 ? ' mês' : ' meses'))])]),
+      h('div', { class: 'be-legenda' }, [h('span', null, 'Vendas médias ' + fnEur0(mV) + '/mês' + (semIva ? ' sem IVA' : ' com IVA')), h('span', { class: 'fn-muted' }, mesesTxt + ' · ' + nM + (nM === 1 ? ' mês' : ' meses'))])]),
     h('div', { class: 'be-conta' }, [
       h('div', { class: 'be-rot', style: 'display:flex;justify-content:space-between;align-items:center' }, ['Como se calcula', bConf]),
       h('div', { class: 'be-eq' }, [
@@ -445,7 +461,7 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
         h('div', { class: 'be-t' }, [h('small', null, 'Margem'), h('b', null, margem ? pctM(margem) : '—'), h('em', null, cfg.margem != null ? 'à mão' : 'de cada venda')]),
         h('span', { class: 'be-op' }, '='),
         h('div', { class: 'be-t be-res' }, [h('small', null, 'Break-even'), h('b', null, be ? fnEur0(be) : '—'), h('em', null, 'vendas por mês')])]),
-      h('p', { class: 'be-nota' }, 'Margem = (vendas ' + fnEur0(mV) + ' − variáveis ' + fnEur0(mVar) + ') ÷ vendas' + (cfg.margem != null ? '; calculada daria ' + pctM(margemCalc) : '') + '. Fixos = média' + (Object.keys(cfg.referencia || {}).length || (cfg.extras || []).length ? ' ou valor de referência' : '') + ' de cada categoria fixa.')])]);
+      h('p', { class: 'be-nota' }, (semIva ? 'Valores sem IVA (vendas a ' + cfg.ivaVendas + ' %; custos sem o IVA dedutível de cada categoria; o DUC fica de fora' + (retRenda ? ' e a retenção da renda, ' + fnEur0(retRenda) + ', soma-se à renda' : '') + '). ' : 'Valores com IVA, como saíram do banco. ') + 'Margem = (vendas ' + fnEur0(mV) + ' − variáveis ' + fnEur0(mVar) + ') ÷ vendas' + (cfg.margem != null ? '; calculada daria ' + pctM(margemCalc) : '') + '. Fixos = média' + (Object.keys(cfg.referencia || {}).length || (cfg.extras || []).length ? ' ou valor de referência' : '') + ' de cada categoria fixa.')])]);
   zona.appendChild(hero);
   /* E se… : o resultado do mês para um valor de vendas à escolha. */
   var simV = h('b', { class: 'be-simv' }), simR = h('span', { class: 'be-simr' });
@@ -482,7 +498,7 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   lista('variavel').forEach(function(c){ linha(c.nome, c.v, -1); });
   linha('Margem de contribuição', meses.map(function(_, i){ return vendas[i] - varis[i]; }), 1, 'sec');
   linha('Custos fixos', fixos, -1, 'sec', -mFix);
-  lista('fixo').forEach(function(c){ linha(c.nome + (cfg.referencia && cfg.referencia[c.id] != null ? ' (ref.)' : ''), c.v, -1, '', -baseFixa(c)); });
+  lista('fixo').forEach(function(c){ linha(c.nome + (cfg.referencia && cfg.referencia[c.id] != null ? ' (ref.)' : '') + (eRenda(c) && retRenda ? ' (+ retenção)' : ''), c.v, -1, '', -baseFixa(c)); });
   (cfg.extras || []).forEach(function(x){ linha(x.nome + ' (extra)', z(), -1, '', -x.valor); });
   linha('Resultado da operação', meses.map(function(_, i){ return vendas[i] - varis[i] - fixos[i]; }), 1, 'res', mV - mVar - mFix);
   var fora = lista('fora');
@@ -499,6 +515,9 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
   var sMedia = h('select', { class: 'fn-sel' }, [['todos', 'Todos os meses fechados desde o início'], ['3', 'Só os últimos 3 meses'], ['6', 'Só os últimos 6 meses'], ['12', 'Só os últimos 12 meses']].map(function(o){ return h('option', { value: o[0] }, o[1]); }));
   sMedia.value = c2.media || 'todos';
   var iMargem = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: 'calculada', value: c2.margem != null ? String(c2.margem).replace('.', ',') : '', style: 'width:110px' });
+  var cSem = h('input', { type: 'checkbox', checked: c2.semIva !== false });
+  var iIvaV = h('input', { class: 'fn-in', inputmode: 'decimal', value: String(c2.ivaVendas != null ? c2.ivaVendas : 23), style: 'width:70px' });
+  var iRet = h('input', { class: 'fn-in', inputmode: 'decimal', value: String(c2.retencaoRenda != null ? c2.retencaoRenda : 275).replace('.', ','), style: 'width:90px' });
   var tb = h('tbody');
   var lst = Object.keys(cats).map(function(k){ return cats[k]; }).filter(function(c){ return c.classe !== 'venda'; }).sort(function(a, b){ return med(b.v) - med(a.v); });
   var ctl = {};
@@ -506,10 +525,13 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
     var sel = h('select', { class: 'fn-sel' }, [['fixo', 'Fixo'], ['variavel', 'Variável'], ['fora', 'Fora da operação']].map(function(o){ return h('option', { value: o[0] }, o[1]); }));
     sel.value = c.classe;
     var ref = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: 'média', value: c2.referencia && c2.referencia[c.id] != null ? String(c2.referencia[c.id]).replace('.', ',') : '', style: 'width:100px;text-align:right' });
+    var cObj = c.id ? FN.base.categorias.filter(function(x){ return x.id === c.id; })[0] : null;
+    var iva = h('select', { class: 'fn-sel', 'aria-label': 'IVA dedutível' }, [0, 6, 13, 23].map(function(t){ return h('option', { value: String(t) }, t ? t + ' %' : 'sem IVA'); }));
+    iva.value = String(rlOpIva(c2, cObj));
     var pinta = function(){ ref.disabled = sel.value !== 'fixo'; ref.style.opacity = ref.disabled ? '.4' : '1'; };
     sel.addEventListener('change', pinta); pinta();
-    ctl[c.id] = { sel: sel, ref: ref };
-    tb.appendChild(h('tr', null, [h('td', null, c.nome), h('td', { class: 'r' }, fnEur0(med(c.v))), h('td', null, [sel]), h('td', { class: 'r' }, [ref])]));
+    ctl[c.id] = { sel: sel, ref: ref, iva: iva, def: rlOpIva({}, cObj) };
+    tb.appendChild(h('tr', null, [h('td', null, c.nome), h('td', { class: 'r' }, fnEur0(med(c.v))), h('td', null, [sel]), h('td', null, [iva]), h('td', { class: 'r' }, [ref])]));
   });
   var extras = h('div', { style: 'display:flex;flex-direction:column;gap:6px' });
   var novaExtra = function(x){
@@ -523,16 +545,22 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
   fnJanela('⚙ Configurar o break-even', [
     h('p', { class: 'fn-nota', style: 'margin-top:0' }, 'Break-even = custos fixos por mês ÷ margem de contribuição. Aqui escolhes que meses entram nas médias, se cada categoria é fixa, variável ou fica de fora, e valores de referência para os fixos (o ordenado a sério, mesmo que tenha sido pago em atraso).'),
     h('div', { class: 'fn-campos' }, [fnCampo('A operação conta a partir de', sDesde), fnCampo('Meses na média', sMedia), fnCampo('Margem de contribuição à mão (%)', iMargem)]),
+    h('h4', { style: 'margin:14px 0 6px' }, 'IVA'),
+    h('label', { class: 'fn-check' }, [cSem, 'Calcular sem IVA (regime normal: o IVA liquidado e o dedutível não são da loja)']),
+    h('div', { class: 'fn-campos' }, [fnCampo('IVA das vendas (%)', iIvaV), fnCampo('Retenção na fonte da renda, paga no DUC (€/mês)', iRet)]),
+    h('p', { class: 'fn-nota', style: 'margin:4px 0 0' }, 'Sem IVA: cada custo conta pelo valor sem o IVA da sua categoria (coluna «IVA»), o DUC fica de fora e a retenção soma-se à renda.'),
     h('h4', { style: 'margin:14px 0 6px' }, 'Categorias de custos'),
-    h('div', { class: 'fn-scroll', style: 'max-height:40vh;overflow:auto' }, [h('table', { class: 'fn-tab' }, [h('thead', null, [h('tr', null, [h('th', null, 'Categoria'), h('th', { class: 'r' }, 'Média/mês'), h('th', null, 'Conta como'), h('th', { class: 'r' }, 'Referência €/mês')])]), tb])]),
+    h('div', { class: 'fn-scroll', style: 'max-height:40vh;overflow:auto' }, [h('table', { class: 'fn-tab' }, [h('thead', null, [h('tr', null, [h('th', null, 'Categoria'), h('th', { class: 'r' }, 'Média/mês'), h('th', null, 'Conta como'), h('th', null, 'IVA'), h('th', { class: 'r' }, 'Referência €/mês')])]), tb])]),
     h('h4', { style: 'margin:14px 0 6px' }, 'Custos fixos que ainda não passam no banco'),
     extras, fnBtn('+ Custo fixo', function(){ novaExtra(); }, 'small')
   ], [{ txt: 'Guardar', pri: true, fn: function(){
-    var corpo = { desde: sDesde.value, media: sMedia.value, margem: num(iMargem.value), classe: {}, referencia: {}, extras: [] };
+    var corpo = { desde: sDesde.value, media: sMedia.value, margem: num(iMargem.value), classe: {}, referencia: {}, extras: [],
+      semIva: cSem.checked, ivaVendas: num(iIvaV.value), retencaoRenda: num(iRet.value), ivaCat: {} };
     lst.forEach(function(c){
       var k = ctl[c.id], def = rlOpClasse({ classe: {} }, c.id ? FN.base.categorias.filter(function(x){ return x.id === c.id; })[0] : null);
       if (k.sel.value !== def) corpo.classe[c.id] = k.sel.value;
       var r = num(k.ref.value); if (k.sel.value === 'fixo' && r != null) corpo.referencia[c.id] = r;
+      if (Number(k.iva.value) !== k.def) corpo.ivaCat[c.id] = Number(k.iva.value);
     });
     Array.prototype.forEach.call(extras.children, function(l){ var v = num(l._v.value); if (l._n.value.trim() && v) corpo.extras.push({ nome: l._n.value.trim(), valor: v }); });
     return fnApi('/api/financas/breakeven/' + emp, 'PUT', corpo).then(function(r){ RL_OP.cfg = r; RL_OP.emp = emp; fnAviso('Break-even atualizado.'); fnRender(); }, fnErro);
