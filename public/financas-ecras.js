@@ -2677,7 +2677,8 @@ function feCss(){
     '.fe-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}' +
     '@media (max-width:900px){.fe-grid{grid-template-columns:1fr}}' +
     '.fe-grid > .card{margin:0;min-width:0}' +
-    '.fe-donut{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;align-items:center}' +
+    '.fe-donut{display:grid;grid-template-columns:150px minmax(0,1fr);gap:18px;align-items:start}' +
+    '.fe-mais{margin:4px 8px 0;font-size:.75rem;color:var(--accent-ink);background:none;border:0;padding:4px 0;cursor:pointer;font-weight:600}' +
     '.fe-donut > div:first-child{display:flex;justify-content:center}' +
     '@media (max-width:520px){.fe-donut{grid-template-columns:1fr}.fe-donut svg{margin:0 auto}.fe-hero{grid-template-columns:1fr}.fe-hero .liq{text-align:left}}' +
     '.fe-cat{display:grid;grid-template-columns:10px minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:7px 8px;border-radius:8px;cursor:pointer}' +
@@ -2844,22 +2845,33 @@ function fn_financas_eventos(corpo){
 
       /* ---- em quê ---- */
       var porCat = soma(ms, function(m){ return m.categoria_id ? String(m.categoria_id) : '0'; });
-      var corCat = {}; porCat.forEach(function(x, i){ corCat[x[0]] = x[0] !== '0' ? FE_CORES[i % FE_CORES.length] : 'var(--faint)'; });
+      var MAXC = 7, corCat = {}; porCat.forEach(function(x, i){ corCat[x[0]] = x[0] === '0' ? 'var(--faint)' : i < MAXC ? FE_CORES[i] : '#B8BFCC'; });
       var positivos = porCat.filter(function(x){ return x[1] > 0; }), totPos = positivos.reduce(function(s, x){ return s + x[1]; }, 0) || 1;
       var catLista = h('div');
       var desenhaCats = function(){
         clear(catLista);
-        porCat.forEach(function(x){
+        var mostra = L.todasCat || porCat.length <= MAXC + 1 ? porCat : porCat.slice(0, MAXC).concat(porCat.filter(function(x, i){ return i >= MAXC && x[0] === L.cat; }));
+        mostra.forEach(function(x){
           var c = x[0] !== '0' ? fnCat(Number(x[0])) : null;
           catLista.appendChild(h('div', { class: 'fe-cat' + (L.cat === x[0] ? ' on' : ''), title: 'Ver só estes movimentos', onclick: function(){ L.cat = L.cat === x[0] ? '' : x[0]; desenhaCats(); desenhaLista(); } }, [
             h('i', { style: 'background:' + corCat[x[0]] }),
             h('span', { class: 'n' }, [h('b', null, c ? c.nome : 'Sem categoria'), h('small', null, c ? c.grupo : 'por categorizar')]),
             h('span', { class: 'v' }, [fnEur0(x[1]), h('small', null, (tot ? Math.round(x[1] / tot * 100) : 0) + '% · ' + x[2] + 'x')])]));
         });
+        if (porCat.length > MAXC + 1) {
+          var resto = porCat.slice(MAXC).reduce(function(s2, x){ return s2 + x[1]; }, 0);
+          catLista.appendChild(h('button', { type: 'button', class: 'fe-mais', onclick: function(){ L.todasCat = !L.todasCat; desenhaCats(); } },
+            L.todasCat ? 'Mostrar só as principais' : 'Ver as outras ' + (porCat.length - MAXC) + ' categorias · ' + fnEur0(resto)));
+        }
       };
       desenhaCats();
       grade.appendChild(fnCard('Em quê', porCat.length + (porCat.length === 1 ? ' categoria' : ' categorias'), [h('div', { class: 'fe-donut' }, [
-        feDonut(positivos.map(function(x){ var c = x[0] !== '0' ? fnCat(Number(x[0])) : null; return [x[1], corCat[x[0]], (c ? c.nome : 'Sem categoria') + ' · ' + fnEur0(x[1])]; }), totPos),
+        feDonut((function(){
+          var f = [], outras = 0;
+          positivos.forEach(function(x){ if (porCat.indexOf(x) >= MAXC && x[0] !== '0') { outras += x[1]; return; } var c = x[0] !== '0' ? fnCat(Number(x[0])) : null; f.push([x[1], corCat[x[0]], (c ? c.nome : 'Sem categoria') + ' · ' + fnEur0(x[1])]); });
+          if (outras > 0) f.push([outras, '#B8BFCC', 'Outras · ' + fnEur0(outras)]);
+          return f;
+        })(), totPos),
         catLista])]));
 
       /* ---- quando ---- */
