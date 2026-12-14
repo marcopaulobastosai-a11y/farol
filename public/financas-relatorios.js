@@ -550,7 +550,7 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
     h('div', { class: 'fn-campos' }, [fnCampo('IVA das vendas (%)', iIvaV), fnCampo('Retenção na fonte da renda, paga no DUC (€/mês)', iRet)]),
     h('p', { class: 'fn-nota', style: 'margin:4px 0 0' }, 'Sem IVA: cada custo conta pelo valor sem o IVA da sua categoria (coluna «IVA»), o DUC fica de fora e a retenção soma-se à renda.'),
     h('h4', { style: 'margin:14px 0 6px' }, 'Categorias de custos'),
-    h('div', { class: 'fn-scroll', style: 'max-height:40vh;overflow:auto' }, [h('table', { class: 'fn-tab' }, [h('thead', null, [h('tr', null, [h('th', null, 'Categoria'), h('th', { class: 'r' }, 'Média/mês'), h('th', null, 'Conta como'), h('th', null, 'IVA'), h('th', { class: 'r' }, 'Referência €/mês')])]), tb])]),
+    h('div', { class: 'fn-scroll', style: 'max-height:40vh;overflow:auto' }, [h('table', { class: 'fn-tab' }, [h('thead', null, [h('tr', null, [h('th', null, 'Categoria'), h('th', { class: 'r' }, 'Média/mês'), h('th', null, 'Conta como'), h('th', null, 'IVA'), h('th', { class: 'r' }, c2.semIva !== false ? 'Referência €/mês (sem IVA)' : 'Referência €/mês')])]), tb])]),
     h('h4', { style: 'margin:14px 0 6px' }, 'Custos fixos que ainda não passam no banco'),
     extras, fnBtn('+ Custo fixo', function(){ novaExtra(); }, 'small')
   ], [{ txt: 'Guardar', pri: true, fn: function(){
