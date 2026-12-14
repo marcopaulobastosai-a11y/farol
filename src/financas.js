@@ -2684,6 +2684,34 @@ function instalar(app) {
   });
 
   /* ---- alertas ---- */
+  /* A configuracao do break-even de cada empresa (Relatorios > Operacao):
+     de quando conta a operacao, quantos meses entram na media, se cada
+     categoria e fixa, variavel ou fica de fora, valores de referencia por
+     mes, custos fixos que ainda nao passam no banco e margem a mao. */
+  app.get('/api/financas/breakeven/:emp', async (req, res) => {
+    try {
+      const k = 'fin_be_' + String(req.params.emp).replace(/[^a-z0-9:_-]/gi, '');
+      const r = (await all('SELECT value FROM settings WHERE key = $1', [k]))[0];
+      res.json(r ? JSON.parse(r.value) : {});
+    } catch (e) { falha(res, e, 'a configuração do break-even'); }
+  });
+  app.put('/api/financas/breakeven/:emp', async (req, res) => {
+    try {
+      const k = 'fin_be_' + String(req.params.emp).replace(/[^a-z0-9:_-]/gi, '');
+      const b = req.body || {};
+      const cfg = {
+        desde: /^\d{4}-\d{2}$/.test(b.desde || '') ? b.desde : '',
+        media: ['todos', '3', '6', '12'].indexOf(String(b.media)) >= 0 ? String(b.media) : 'todos',
+        classe: {}, referencia: {}, extras: [],
+        margem: b.margem === null || b.margem === '' || b.margem === undefined ? null : Math.max(1, Math.min(100, Number(b.margem)))
+      };
+      Object.keys(b.classe || {}).forEach((c) => { if (['fixo', 'variavel', 'fora'].indexOf(b.classe[c]) >= 0) cfg.classe[Number(c)] = b.classe[c]; });
+      Object.keys(b.referencia || {}).forEach((c) => { const v = Number(b.referencia[c]); if (isFinite(v) && v >= 0 && b.referencia[c] !== '' && b.referencia[c] !== null) cfg.referencia[Number(c)] = cent(v); });
+      (b.extras || []).slice(0, 30).forEach((x) => { const v = Number(x.valor); if (String(x.nome || '').trim() && isFinite(v) && v > 0) cfg.extras.push({ nome: String(x.nome).trim().slice(0, 80), valor: cent(v) }); });
+      await query(`INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [k, JSON.stringify(cfg)]);
+      res.json(cfg);
+    } catch (e) { falha(res, e, 'a configuração do break-even'); }
+  });
   app.put('/api/financas/alertas', async (req, res) => {
     try {
       const cfg = Object.assign(await alertasConfig(), req.body || {});
