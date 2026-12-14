@@ -60,6 +60,38 @@ var RL_CSS =
   '.rl-leg span{flex:1}.rl-leg b{font-family:var(--mono);font-weight:500}.rl-leg em{font-style:normal;width:46px;text-align:right;color:var(--muted);font-family:var(--mono);font-size:.75rem}' +
   '.rl-sub{font-size:.625rem;font-family:var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}' +
   '.rl-dentro td{background:var(--surface-2)}' +
+  '.be-hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;margin-bottom:14px}' +
+  '@media (max-width:900px){.be-hero{grid-template-columns:minmax(0,1fr)}}' +
+  '.be-onde,.be-conta{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px 20px}' +
+  '.be-rot{font-family:var(--mono);font-size:.625rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}' +
+  '.be-grande{font:600 clamp(2.6rem,5vw,3.6rem)/1 var(--mono);margin:8px 0 6px;letter-spacing:-.02em}' +
+  '.be-frase{font-size:.9375rem;color:var(--ink-2);margin-bottom:16px}' +
+  '.be-regua{position:relative;height:14px;border-radius:999px;background:var(--surface-2);margin:26px 0 8px}' +
+  '.be-enche{position:absolute;left:0;top:0;bottom:0;border-radius:999px}' +
+  '.be-marca{position:absolute;top:-6px;bottom:-6px;width:2px;background:var(--ink)}' +
+  '.be-marca span{position:absolute;bottom:calc(100% + 4px);transform:translateX(-50%);white-space:nowrap;font:500 .6875rem var(--mono);color:var(--ink)}' +
+  '.be-legenda{display:flex;justify-content:space-between;gap:10px;font-size:.8125rem;flex-wrap:wrap}' +
+  '.be-eq{display:flex;align-items:stretch;gap:8px;margin:14px 0 10px;flex-wrap:wrap}' +
+  '.be-t{flex:1;min-width:96px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}' +
+  '.be-t small{font-size:.6875rem;color:var(--muted)}.be-t b{font:600 1.25rem var(--mono)}.be-t em{font-style:normal;font-size:.6875rem;color:var(--muted)}' +
+  '.be-res{background:var(--ink);color:var(--surface);border-color:var(--ink)}.be-res small,.be-res em{color:color-mix(in srgb,var(--surface) 70%,transparent)}' +
+  '.be-op{align-self:center;font:500 1.25rem var(--mono);color:var(--muted)}' +
+  '.be-nota{font-size:.75rem;color:var(--muted);margin:0}' +
+  '.be-sim{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 18px;margin-bottom:14px}' +
+  '.be-sim input[type=range]{flex:1;min-width:180px;accent-color:var(--accent)}' +
+  '.be-simv{font:600 1rem var(--mono);min-width:110px}.be-simr{font:600 .9375rem var(--mono);min-width:200px;text-align:right}' +
+  '.be-barras{position:relative;display:flex;gap:8px;align-items:flex-end;height:280px;padding-top:18px}' +
+  '.be-col{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px}' +
+  '.be-col i{display:block;width:100%;max-width:54px;border-radius:6px 6px 2px 2px}' +
+  '.be-col.fora{opacity:.35}' +
+  '.be-v{font:500 .6875rem var(--mono);color:var(--ink-2);white-space:nowrap}' +
+  '.be-col small{font-size:.75rem;color:var(--muted);height:16px}.be-col em{font:500 .6875rem var(--mono);font-style:normal;height:14px;white-space:nowrap}' +
+  '.be-linha{position:absolute;left:0;right:0;border-top:2px dashed var(--fn-out);pointer-events:none}' +
+  '.be-linha span{position:absolute;right:0;top:-20px;font:500 .6875rem var(--mono);color:var(--fn-out);background:var(--surface);padding:0 6px}' +
+  '.be-leg{display:flex;align-items:center;gap:6px;font-size:.75rem;flex-wrap:wrap}.be-leg i{width:10px;height:10px;border-radius:3px;display:inline-block}' +
+  '.be-det{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px 18px;margin-top:14px}' +
+  '.be-det summary{cursor:pointer;font-weight:600;font-size:.9375rem}' +
+  '.be-det[open] summary{margin-bottom:10px}' +
   '.rl-seta{display:inline-block;width:12px;transition:transform .15s;color:var(--muted)}.rl-seta.on{transform:rotate(90deg)}';
 
 function rlEstilo(){
@@ -351,7 +383,10 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   var daEmpresa = function(c){ return c && (ctxEmp[c.context_id] || /^Negócio/i.test(c.grupo || '')); };
   var ms = todos.filter(function(m){
     var c = catPor[m.categoria_id];
-    if (m.natureza === 'transferencia' || m.natureza === 'financiamento' || m.natureza === 'acerto') return false;
+    if (m.natureza === 'transferencia' || m.natureza === 'financiamento') return false;
+    /* Um ordenado pago em atraso fica ligado à conta corrente de quem o
+       recebe (acerto), mas é custo da loja: conta, se a categoria é dela. */
+    if (m.natureza === 'acerto' && !(c && daEmpresa(c) && c.natureza === 'despesa')) return false;
     if (c) return daEmpresa(c);
     return contas.indexOf(m.conta_id) >= 0;
   });
@@ -387,35 +422,51 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   var mFix = fixasCat.reduce(function(s, c){ return s + baseFixa(c); }, 0) + (cfg.extras || []).reduce(function(s, x){ return s + x.valor; }, 0);
   var be = margem > 0 ? mFix / margem : null;
   var pctM = function(x){ return String(Math.round(x * 1000) / 10).replace('.', ',') + ' %'; };
-  /* ---- barra ---- */
+  /* ---- topo: onde estamos, o cálculo, e o simulador ---- */
   var mesesTxt = idxConta.length ? rlMes(meses[idxConta[0]]) + (idxConta.length > 1 ? ' a ' + rlMes(meses[idxConta[idxConta.length - 1]]) : '') : '—';
-  zona.appendChild(h('div', { class: 'fn-barra' }, [h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, 'Médias de ' + mesesTxt + ' (' + nM + (nM === 1 ? ' mês fechado' : ' meses fechados') + ')' + (cfg.margem != null ? ' · margem fixada à mão' : '')),
-    h('span', { class: 'fn-esp' }), fnBtn('⚙ Configurar o break-even', function(){ rlOpConfig(d, cfg, cats, med, emp, meses, desde); })]));
-  zona.appendChild(h('div', { class: 'rl-kpis' }, [
-    fnKpi('Vendas por mês', fnEur0(mV), 'média de ' + nM + (nM === 1 ? ' mês' : ' meses')),
-    fnKpi('Custos fixos por mês', fnEur0(mFix), fixasCat.some(function(c){ return cfg.referencia && cfg.referencia[c.id] != null; }) || (cfg.extras || []).length ? 'com valores de referência' : 'média dos meses'),
-    fnKpi('Margem de contribuição', margem ? pctM(margem) : '—', cfg.margem != null ? 'fixada à mão (calculada: ' + pctM(margemCalc) + ')' : 'vendas − variáveis (' + fnEur0(mVar) + '/mês), ÷ vendas'),
-    fnKpi('Break-even', be ? fnEur0(be) + ' / mês' : '—', be ? 'custos fixos ÷ margem' : 'sem margem positiva'),
-    fnKpi('Onde estamos', be ? Math.round(mV / be * 100) + ' %' : '—', be ? (mV >= be ? 'acima do break-even' : 'faltam ' + fnEur0(be - mV) + ' de vendas por mês') : '', be && mV >= be ? 'fn-good' : 'fn-bad')]));
-  /* ---- como se calcula ---- */
-  zona.appendChild(fnCard('Como se calcula', '', [h('div', { class: 'fn-nota', style: 'margin:0;line-height:1.7' }, [
-    h('div', null, '1. Margem de contribuição = (vendas − custos variáveis) ÷ vendas = (' + fnEur0(mV) + ' − ' + fnEur0(mVar) + ') ÷ ' + fnEur0(mV) + ' = ' + (margemCalc ? pctM(margemCalc) : '—') + (cfg.margem != null ? ' → usada: ' + pctM(margem) + ' (à mão)' : '')),
-    h('div', null, '2. Custos fixos por mês = soma da média (ou do valor de referência) de cada categoria fixa' + ((cfg.extras || []).length ? ' + custos extra' : '') + ' = ' + fnEur0(mFix)),
-    h('div', null, '3. Break-even = custos fixos ÷ margem = ' + fnEur0(mFix) + ' ÷ ' + (margem ? pctM(margem) : '—') + ' = ' + (be ? fnEur0(be) + ' de vendas por mês' : '—')),
-    h('div', null, 'As médias usam só os meses fechados a partir de ' + rlMes(desde) + (cfg.media !== 'todos' ? ', os últimos ' + cfg.media : '') + '. Tudo isto se afina em «Configurar».')])]));
-  /* ---- gráfico ---- */
-  var mx = Math.max.apply(null, vendas.concat([be || 0, 1]));
-  var bar = h('div', { class: 'rl-barras', style: 'position:relative' });
+  var pct = be ? mV / be : 0;
+  var cor = pct >= 1 ? 'var(--fn-in)' : pct >= 0.7 ? 'var(--fn-warn,#d08a1e)' : 'var(--fn-out)';
+  var bConf = fnBtn('⚙ Configurar', function(){ rlOpConfig(d, cfg, cats, med, emp, meses, desde); }, 'small');
+  var escala = Math.max(be || 0, mV) * 1.15 || 1;
+  var hero = h('div', { class: 'be-hero' }, [
+    h('div', { class: 'be-onde' }, [
+      h('div', { class: 'be-rot' }, 'Onde estamos'),
+      h('div', { class: 'be-grande', style: 'color:' + cor }, be ? Math.round(pct * 100) + ' %' : '—'),
+      h('div', { class: 'be-frase' }, be ? (mV >= be ? 'As vendas pagam a operação: ' + fnEur0(mV - be) + ' acima do break-even por mês.' : 'Faltam ' + fnEur0(be - mV) + ' de vendas por mês para pagar a operação.') : 'Sem margem positiva não há break-even.'),
+      h('div', { class: 'be-regua' }, [
+        h('i', { class: 'be-enche', style: 'width:' + Math.min(100, mV / escala * 100) + '%;background:' + cor }),
+        be ? h('b', { class: 'be-marca', style: 'left:' + (be / escala * 100) + '%' }, [h('span', null, 'break-even ' + fnEur0(be))]) : null]),
+      h('div', { class: 'be-legenda' }, [h('span', null, 'Vendas médias ' + fnEur0(mV) + '/mês'), h('span', { class: 'fn-muted' }, mesesTxt + ' · ' + nM + (nM === 1 ? ' mês' : ' meses'))])]),
+    h('div', { class: 'be-conta' }, [
+      h('div', { class: 'be-rot', style: 'display:flex;justify-content:space-between;align-items:center' }, ['Como se calcula', bConf]),
+      h('div', { class: 'be-eq' }, [
+        h('div', { class: 'be-t' }, [h('small', null, 'Custos fixos'), h('b', null, fnEur0(mFix)), h('em', null, 'por mês')]),
+        h('span', { class: 'be-op' }, '÷'),
+        h('div', { class: 'be-t' }, [h('small', null, 'Margem'), h('b', null, margem ? pctM(margem) : '—'), h('em', null, cfg.margem != null ? 'à mão' : 'de cada venda')]),
+        h('span', { class: 'be-op' }, '='),
+        h('div', { class: 'be-t be-res' }, [h('small', null, 'Break-even'), h('b', null, be ? fnEur0(be) : '—'), h('em', null, 'vendas por mês')])]),
+      h('p', { class: 'be-nota' }, 'Margem = (vendas ' + fnEur0(mV) + ' − variáveis ' + fnEur0(mVar) + ') ÷ vendas' + (cfg.margem != null ? '; calculada daria ' + pctM(margemCalc) : '') + '. Fixos = média' + (Object.keys(cfg.referencia || {}).length || (cfg.extras || []).length ? ' ou valor de referência' : '') + ' de cada categoria fixa.')])]);
+  zona.appendChild(hero);
+  /* E se… : o resultado do mês para um valor de vendas à escolha. */
+  var simV = h('b', { class: 'be-simv' }), simR = h('span', { class: 'be-simr' });
+  var rng = h('input', { type: 'range', min: '0', max: String(Math.ceil(Math.max(be || 0, mV) * 1.6 / 100) * 100 || 1000), step: '50', value: String(Math.round(mV / 50) * 50), 'aria-label': 'Vendas por mês' });
+  var simular = function(){ var v = Number(rng.value), r = v * margem - mFix; simV.textContent = fnEur0(v) + ' / mês'; simR.textContent = (r >= 0 ? 'lucro ' : 'prejuízo ') + fnEur0(Math.abs(r)) + ' por mês'; simR.className = 'be-simr ' + (r >= 0 ? 'rl-pos' : 'rl-neg'); };
+  rng.addEventListener('input', simular); simular();
+  zona.appendChild(h('div', { class: 'be-sim' }, [h('span', { class: 'be-rot' }, 'E se as vendas forem'), simV, rng, simR]));
+  /* ---- gráfico: vendas de cada mês e a linha do break-even ---- */
+  var mx = Math.max.apply(null, vendas.concat([be || 0, 1])) * 1.08;
+  var bar = h('div', { class: 'be-barras' });
   meses.forEach(function(k, i){
-    var v = vendas[i], ok = be && v >= be;
-    bar.appendChild(h('div', { class: 'rl-col', title: rlMes(k) + ': vendas ' + fnEur0(v) + (be ? ' · ' + Math.round(v / be * 100) + '% do break-even' : '') }, [
-      h('span', null, v ? fnEur0(v) : ''),
-      h('i', { style: 'height:' + Math.max(1, v / mx * 100) + '%;opacity:' + (naMedia[i] ? '1' : '.35') + ';background:' + (ok ? 'var(--fn-in)' : 'color-mix(in srgb,var(--accent) 60%,transparent)') }),
-      h('small', null, fnMesCurto(k))]));
+    var v = vendas[i], p = be ? v / be : 0, ro = vendas[i] - varis[i] - fixos[i];
+    var c = p >= 1 ? 'var(--fn-in)' : p >= 0.7 ? 'var(--fn-warn,#d08a1e)' : 'color-mix(in srgb,var(--accent) 55%,transparent)';
+    bar.appendChild(h('div', { class: 'be-col' + (naMedia[i] ? '' : ' fora'), title: rlMes(k) + ': vendas ' + fnEur0(v) + (be ? ' (' + Math.round(p * 100) + '% do break-even)' : '') + ' · resultado da operação ' + fnEur0(ro) }, [
+      h('span', { class: 'be-v' }, v ? fnEur0(v) : ''),
+      h('i', { style: 'height:' + Math.max(0.5, v / mx * 100) + '%;background:' + c }),
+      h('small', null, fnMesCurto(k)),
+      h('em', { class: rlCls(ro) }, Math.abs(ro) < 0.5 ? '' : (ro > 0 ? '+' : '−') + fnEur0(Math.abs(ro)).replace(' €', ''))]));
   });
-  if (be) bar.appendChild(h('div', { title: 'Break-even ' + fnEur0(be), style: 'position:absolute;left:10px;right:0;bottom:calc(22px + (100% - 22px) * ' + (be / mx) + ');border-top:2px dashed var(--fn-out);pointer-events:none' },
-    [h('span', { style: 'position:absolute;right:0;top:-18px;font-size:.6875rem;font-family:var(--mono);color:var(--fn-out);background:var(--surface);padding:0 4px' }, 'break-even ' + fnEur0(be))]));
-  zona.appendChild(fnCard('Vendas de cada mês e o break-even', 'meses claros = fora da média', [h('div', { class: 'rl-graf' }, [bar])]));
+  if (be) bar.appendChild(h('div', { class: 'be-linha', style: 'bottom:calc(38px + (100% - 38px) * ' + (be / mx) + ')' }, [h('span', null, 'break-even ' + fnEur0(be))]));
+  zona.appendChild(fnCard('Vendas mês a mês', h('span', { class: 'be-leg' }, [h('i', { style: 'background:var(--fn-in)' }), 'pagou tudo', h('i', { style: 'background:var(--fn-warn,#d08a1e)' }), '≥ 70 %', h('i', { style: 'background:color-mix(in srgb,var(--accent) 55%,transparent)' }), 'abaixo', h('span', { class: 'fn-muted' }, '· por baixo: resultado da operação')]), [bar]));
   /* ---- tabela ---- */
   var cab = h('tr', null, [h('th', null, 'Operação')].concat(meses.map(function(m){ return h('th', null, rlMes(m)); })).concat([h('th', { class: 't' }, 'Base/mês')]));
   var tb = h('tbody');
@@ -435,9 +486,9 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   (cfg.extras || []).forEach(function(x){ linha(x.nome + ' (extra)', z(), -1, '', -x.valor); });
   linha('Resultado da operação', meses.map(function(_, i){ return vendas[i] - varis[i] - fixos[i]; }), 1, 'res', mV - mVar - mFix);
   var fora = lista('fora');
-  zona.appendChild(fnCard('Operação da loja, mês a mês', '', [
+  zona.appendChild(h('details', { class: 'be-det' }, [h('summary', null, 'Ver a operação rubrica a rubrica'), h('div', null, [
     h('p', { class: 'fn-nota', style: 'margin:0 0 8px' }, 'Os meses mostram o que saiu e entrou de facto. A coluna «Base/mês» é a que entra no cálculo: a média dos meses escolhidos ou, nos fixos com «(ref.)», o valor de referência. Ficam de fora os suprimentos, as devoluções ao sócio' + (fora.length ? ' e ' + fora.map(function(c){ return c.nome; }).join(', ') : '') + '.'),
-    h('div', { class: 'fn-scroll' }, [h('table', { class: 'rl-mapa' }, [h('thead', null, [cab]), tb])])]));
+    h('div', { class: 'fn-scroll' }, [h('table', { class: 'rl-mapa' }, [h('thead', null, [cab]), tb])])])]));
 }
 
 /* A janela da configuração: tudo o que entra no break-even. */
