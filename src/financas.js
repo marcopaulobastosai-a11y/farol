@@ -2711,10 +2711,14 @@ function instalar(app) {
         /* Mostrar com IVA: o calculo e sem IVA, mas vendas e custos aparecem
            como se recebem e pagam, com o IVA ao Estado numa linha. */
         verComIva: b.verComIva !== false,
+        /* Preco medio de um tratamento (com IVA) e precos de campanha por mes. */
+        preco: isFinite(Number(b.preco)) && Number(b.preco) > 0 ? cent(Number(b.preco)) : null,
+        precoMes: {},
         ivaVendas: isFinite(Number(b.ivaVendas)) && b.ivaVendas !== '' && b.ivaVendas !== null ? Math.max(0, Math.min(30, Number(b.ivaVendas))) : 23,
         ivaCat: {},
         retencaoRenda: isFinite(Number(b.retencaoRenda)) && b.retencaoRenda !== '' && b.retencaoRenda !== null ? cent(Math.max(0, Number(b.retencaoRenda))) : 275
       };
+      Object.keys(b.precoMes || {}).forEach((m) => { const v = Number(b.precoMes[m]); if (/^\d{4}-\d{2}$/.test(m) && v > 0) cfg.precoMes[m] = cent(v); });
       Object.keys(b.ivaCat || {}).forEach((c) => { const v = Number(b.ivaCat[c]); if ([0, 6, 13, 23].indexOf(v) >= 0) cfg.ivaCat[Number(c)] = v; });
       Object.keys(b.classe || {}).forEach((c) => { if (['fixo', 'variavel', 'fora'].indexOf(b.classe[c]) >= 0) cfg.classe[Number(c)] = b.classe[c]; });
       Object.keys(b.referencia || {}).forEach((c) => { const v = Number(b.referencia[c]); if (isFinite(v) && v >= 0 && b.referencia[c] !== '' && b.referencia[c] !== null) cfg.referencia[Number(c)] = cent(v); });

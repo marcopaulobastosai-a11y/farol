@@ -504,7 +504,11 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   if (be && iAtual >= 0) {
     var vAte = vendas[iAtual], falta = Math.max(0, be - vAte), dia = agoraD.getDate(), restam = diasMes - dia;
     var nTot = 0, vTot = 0; idxConta.forEach(function(i){ nTot += nVendas[i]; vTot += vendas[i]; });
-    var ticket = nTot ? vTot / nTot : 0;
+    var ticketH = nTot ? vTot / nTot : 0;
+    /* Preço de um tratamento: o do mês (campanha), o médio configurado, ou a média histórica. */
+    var precoCfg = (cfg.precoMes && cfg.precoMes[agora]) || cfg.preco || null;
+    var ticket = precoCfg ? (comIva || !semIva ? precoCfg : precoCfg / (1 + (cfg.ivaVendas || 0) / 100)) : ticketH;
+    var ticketTxt = precoCfg ? ((cfg.precoMes && cfg.precoMes[agora]) ? 'preço de ' + FN_MESES_L[agoraD.getMonth()] : 'preço médio') + tagV : 'média' + tagV;
     var proj = vAte / dia * diasMes;
     var pAte = Math.min(1, vAte / be), pTempo = dia / diasMes;
     var corM = vAte >= be ? 'var(--fn-in)' : pAte >= pTempo ? 'var(--fn-warn,#d08a1e)' : 'var(--fn-out)';
@@ -519,7 +523,7 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
       h('div', { class: 'be-mes-k' }, [
         h('div', null, [h('small', null, 'Falta vender'), h('b', { class: falta ? 'rl-neg' : 'rl-pos' }, falta ? fnEur0(falta) : 'nada — já pagou o mês')]),
         h('div', null, [h('small', null, 'Por dia, até ao fim do mês'), h('b', null, falta && restam ? fnEur0(falta / restam) : '—'), h('em', null, restam + (restam === 1 ? ' dia' : ' dias') + ' por diante')]),
-        h('div', null, [h('small', null, 'Em tratamentos'), h('b', null, falta && ticket ? '≈ ' + Math.ceil(falta / ticket) : '—'), h('em', null, ticket ? 'a ' + fnEur0(ticket) + ' cada (média' + tagV + ')' : '')]),
+        h('div', null, [h('small', null, 'Em tratamentos'), h('b', null, falta && ticket ? '≈ ' + Math.ceil(falta / ticket) : '—'), h('em', null, ticket ? 'a ' + fnEur0(ticket) + ' cada (' + ticketTxt + ')' : '')]),
         h('div', null, [h('small', null, 'Ao ritmo de agora'), h('b', { class: proj >= be ? 'rl-pos' : 'rl-neg' }, fnEur0(proj)), h('em', null, 'no fim do mês (' + Math.round(proj / be * 100) + ' %)')])])]));
   }
   zona.appendChild(hero);
@@ -596,6 +600,9 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
   var cVer = h('input', { type: 'checkbox', checked: c2.verComIva !== false });
   var iIvaV = h('input', { class: 'fn-in', inputmode: 'decimal', value: String(c2.ivaVendas != null ? c2.ivaVendas : 23), style: 'width:70px' });
   var iRet = h('input', { class: 'fn-in', inputmode: 'decimal', value: String(c2.retencaoRenda != null ? c2.retencaoRenda : 275).replace('.', ','), style: 'width:90px' });
+  var iPreco = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: 'média', value: c2.preco != null ? String(c2.preco).replace('.', ',') : '', style: 'width:90px' });
+  var mesAg = fnHoje().slice(0, 7);
+  var iPrecoMes = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: 'igual', value: c2.precoMes && c2.precoMes[mesAg] != null ? String(c2.precoMes[mesAg]).replace('.', ',') : '', style: 'width:90px' });
   var tb = h('tbody');
   var lst = Object.keys(cats).map(function(k){ return cats[k]; }).filter(function(c){ return c.classe !== 'venda'; }).sort(function(a, b){ return med(b.v) - med(a.v); });
   var ctl = {};
@@ -623,6 +630,9 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
   fnJanela('⚙ Configurar o break-even', [
     h('p', { class: 'fn-nota', style: 'margin-top:0' }, 'Break-even = custos fixos por mês ÷ margem de contribuição. Aqui escolhes que meses entram nas médias, se cada categoria é fixa, variável ou fica de fora, e valores de referência para os fixos (o ordenado a sério, mesmo que tenha sido pago em atraso).'),
     h('div', { class: 'fn-campos' }, [fnCampo('A operação conta a partir de', sDesde), fnCampo('Meses na média', sMedia), fnCampo('Margem de contribuição à mão (%)', iMargem)]),
+    h('h4', { style: 'margin:14px 0 6px' }, 'Preço dos tratamentos'),
+    h('div', { class: 'fn-campos' }, [fnCampo('Preço médio de um tratamento (€, com IVA)', iPreco), fnCampo('Preço em ' + rlMes(mesAg) + ' (campanha)', iPrecoMes)]),
+    h('p', { class: 'fn-nota', style: 'margin:4px 0 0' }, 'Serve para dizer quantos tratamentos faltam este mês. Vazio: usa a média das vendas.'),
     h('h4', { style: 'margin:14px 0 6px' }, 'IVA'),
     h('label', { class: 'fn-check' }, [cSem, 'Calcular sem IVA (regime normal: o IVA liquidado e o dedutível não são da loja)']),
     h('label', { class: 'fn-check' }, [cVer, 'Mostrar as vendas com IVA, como se recebem (o break-even passa a ser o valor a receber)']),
@@ -634,13 +644,14 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
     extras, fnBtn('+ Custo fixo', function(){ novaExtra(); }, 'small')
   ], [{ txt: 'Guardar', pri: true, fn: function(){
     var corpo = { desde: sDesde.value, media: sMedia.value, margem: num(iMargem.value), classe: {}, referencia: {}, extras: [],
-      semIva: cSem.checked, verComIva: cVer.checked, ivaVendas: num(iIvaV.value), retencaoRenda: num(iRet.value), ivaCat: {} };
+      semIva: cSem.checked, verComIva: cVer.checked, preco: num(iPreco.value), precoMes: Object.assign({}, c2.precoMes || {}), ivaVendas: num(iIvaV.value), retencaoRenda: num(iRet.value), ivaCat: {} };
     lst.forEach(function(c){
       var k = ctl[c.id], def = rlOpClasse({ classe: {} }, c.id ? FN.base.categorias.filter(function(x){ return x.id === c.id; })[0] : null);
       if (k.sel.value !== def) corpo.classe[c.id] = k.sel.value;
       var r = num(k.ref.value); if (k.sel.value === 'fixo' && r != null) corpo.referencia[c.id] = r;
       if (Number(k.iva.value) !== k.def) corpo.ivaCat[c.id] = Number(k.iva.value);
     });
+    var pm = num(iPrecoMes.value); if (pm) corpo.precoMes[mesAg] = pm; else delete corpo.precoMes[mesAg];
     Array.prototype.forEach.call(extras.children, function(l){ var v = num(l._v.value); if (l._n.value.trim() && v) corpo.extras.push({ nome: l._n.value.trim(), valor: v }); });
     return fnApi('/api/financas/breakeven/' + emp, 'PUT', corpo).then(function(r){ RL_OP.cfg = r; RL_OP.emp = emp; fnAviso('Break-even atualizado.'); fnRender(); }, fnErro);
   } }, { txt: 'Repor o cálculo automático', fn: function(){
