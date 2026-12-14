@@ -80,7 +80,8 @@ function fn_financas_relatorios(corpo){
   fnCarregar(corpo, fnLer('rl|' + RL.ambito + '|' + RL.ano + '|' + (iv ? iv.de + ':' + iv.ate : ''), url), function(d){
     if (d.ambito !== RL.ambito) { RL.ambito = d.ambito; }
     corpo.appendChild(rlBarra(d));
-    if (RL.vista === 'saldo') rlSaldo(corpo, d);
+    if (RL.vista === 'operacao' && d.ambito.indexOf('empresa:') === 0) rlOperacao(corpo, d);
+    else if (RL.vista === 'saldo') rlSaldo(corpo, d);
     else if (RL.vista === 'despesas') rlDespesas(corpo, d);
     else rlMapa(corpo, d);
   });
@@ -88,7 +89,7 @@ function fn_financas_relatorios(corpo){
 
 function rlBarra(d){
   var vistas = h('div', { class: 'fn-seg', role: 'group', 'aria-label': 'Relatório' });
-  [['mapa', 'Entradas e saídas'], ['saldo', 'Saldo e movimentos'], ['despesas', 'Despesas']].forEach(function(v){
+  [['mapa', 'Entradas e saídas'], ['saldo', 'Saldo e movimentos'], ['despesas', 'Despesas']].concat(d.ambito.indexOf('empresa:') === 0 ? [['operacao', 'Operação & break-even']] : []).forEach(function(v){
     vistas.appendChild(h('button', { type: 'button', class: RL.vista === v[0] ? 'on' : '', onclick: function(){ RL.vista = v[0]; RL.aberta = null; rlGuardar(); fnRender(); } }, v[1]));
   });
   var amb = h('div', { class: 'fn-seg', role: 'group', 'aria-label': 'Âmbito' });
@@ -311,4 +312,109 @@ function rlDespesas(corpo, d){
   });
   corpo.appendChild(fnCard('Por categoria', 'carrega numa linha para ver os movimentos', [h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab' }, [
     h('thead', null, [h('tr', null, [h('th', null, 'Categoria'), h('th', null, 'Tipo'), h('th', { class: 'r' }, 'Movimentos'), h('th', { class: 'r' }, 'Total'), h('th', { class: 'r' }, 'Por mês')])]), tb])])]));
+}
+
+
+/* ---------------- 4. Operação & break-even (empresas) ----------------
+   O mapa de cima é o do dinheiro (cashflow): conta os suprimentos, as
+   devoluções ao sócio e o que se investiu para abrir. Aqui fica só a
+   operação da loja: vendas, custos variáveis e custos fixos — venham das
+   contas da empresa ou da conta pessoal do sócio (despesas da empresa pagas
+   por ele) — e o ponto em que as vendas pagam tudo (break-even).
+   Os meses antes da primeira venda são o arranque e ficam de fora da média;
+   obras e equipamento são investimento, não operação. */
+var RL_OP = { desde: '' };
+function rlOperacao(corpo, d){
+  var contas = d.contas_fluxo || [];
+  var ctxEmp = {}; contas.forEach(function(id){ var c = fnConta(id); if (c && c.context_id) ctxEmp[c.context_id] = true; });
+  var catPor = {}; FN.base.categorias.forEach(function(c){ catPor[c.id] = c; });
+  var daEmpresa = function(c){ return c && (ctxEmp[c.context_id] || /^Negócio/i.test(c.grupo || '')); };
+  var invest = function(c){ return c && /obras|equipamento/i.test(c.nome || ''); };
+  var zona = h('div', null, [h('p', { class: 'fn-nota' }, 'A ler…')]);
+  corpo.appendChild(zona);
+  apiGestao('/api/financas/movimentos?ambito=tudo&limite=50000&de=' + d.de + '&ate=' + d.ate).then(function(r){
+    clear(zona);
+    var ms = (r.movimentos || []).filter(function(m){
+      var c = catPor[m.categoria_id];
+      if (m.natureza === 'transferencia' || m.natureza === 'financiamento' || m.natureza === 'acerto') return false;
+      if (c) return daEmpresa(c);
+      return contas.indexOf(m.conta_id) >= 0;       /* por categorizar, nas contas da empresa */
+    });
+    var meses = d.meses, ix = {}; meses.forEach(function(k, i){ ix[k] = i; });
+    var z = function(){ return meses.map(function(){ return 0; }); };
+    var vendas = z(), fixos = z(), varis = z(), inv = z(), semCat = z();
+    var linhas = { vendas: {}, fixos: {}, variaveis: {}, invest: {} };
+    var somar = function(sec, nome, i, v){ (linhas[sec][nome] = linhas[sec][nome] || z())[i] += v; };
+    ms.forEach(function(m){
+      var i = ix[m.data.slice(0, 7)]; if (i === undefined) return;
+      var c = catPor[m.categoria_id], v = Number(m.valor);
+      if (v > 0 && (!c || c.natureza === 'receita')) { vendas[i] += v; somar('vendas', c ? c.nome : 'Por categorizar', i, v); return; }
+      if (invest(c)) { inv[i] -= v; somar('invest', c.nome, i, -v); return; }
+      if (c && c.fixa) { fixos[i] -= v; somar('fixos', c.nome, i, -v); return; }
+      varis[i] -= v; somar('variaveis', c ? c.nome : 'Por categorizar', i, -v);
+      if (!c) semCat[i] -= v;
+    });
+    /* A operação começa no mês da primeira venda (o resto é arranque). */
+    var primeiro = vendas.findIndex(function(v){ return v > 0.5; });
+    if (!RL_OP.desde || meses.indexOf(RL_OP.desde) < 0) RL_OP.desde = primeiro >= 0 ? meses[primeiro] : meses[0];
+    var i0 = meses.indexOf(RL_OP.desde);
+    var agora = fnHoje().slice(0, 7);
+    var fechados = meses.map(function(k, i){ return i >= i0 && k < agora; });
+    var nF = fechados.filter(Boolean).length || 1;
+    var med = function(a){ return a.reduce(function(s, v, i){ return s + (fechados[i] ? v : 0); }, 0) / nF; };
+    var mV = med(vendas), mVar = med(varis), mFix = med(fixos);
+    var margem = mV > 0 ? (mV - mVar) / mV : 0;
+    var be = margem > 0 ? mFix / margem : null;
+    var resOp = meses.map(function(_, i){ return vendas[i] - varis[i] - fixos[i]; });
+    /* ---- escolha do início e números ---- */
+    var sDesde = h('select', { class: 'fn-sel', 'aria-label': 'A operação conta a partir de', onchange: function(e){ RL_OP.desde = e.target.value; fnRender(); } },
+      meses.map(function(k){ return h('option', { value: k }, rlMes(k)); }));
+    sDesde.value = RL_OP.desde;
+    zona.appendChild(h('div', { class: 'fn-barra' }, [h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, 'A operação conta a partir de'), sDesde,
+      h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, '· médias dos meses fechados (' + nF + ')')]));
+    var atual = vendas[meses.length - 1];
+    zona.appendChild(h('div', { class: 'rl-kpis' }, [
+      fnKpi('Vendas por mês', fnEur0(mV), 'média dos meses fechados'),
+      fnKpi('Custos fixos por mês', fnEur0(mFix), 'renda, contabilidade, TSU, seguros…'),
+      fnKpi('Margem de contribuição', margem ? String(Math.round(margem * 1000) / 10).replace('.', ',') + ' %' : '—', 'o que sobra de cada venda depois dos custos variáveis (' + fnEur0(mVar) + '/mês)'),
+      fnKpi('Break-even', be ? fnEur0(be) + ' / mês' : '—', be ? 'vendas que pagam todos os custos' : 'sem margem positiva', ''),
+      fnKpi('Onde estamos', be ? Math.round(mV / be * 100) + ' %' : '—', be ? (mV >= be ? 'acima do break-even' : 'faltam ' + fnEur0(be - mV) + ' de vendas por mês') : '', be && mV >= be ? 'fn-good' : 'fn-bad')]));
+    /* ---- gráfico: vendas de cada mês contra a linha do break-even ---- */
+    var mx = Math.max.apply(null, vendas.concat([be || 0, 1]));
+    var graf = h('div', { class: 'rl-graf', style: 'position:relative' });
+    var bar = h('div', { class: 'rl-barras', style: 'position:relative' });
+    meses.forEach(function(k, i){
+      var v = vendas[i], ok = be && v >= be;
+      bar.appendChild(h('div', { class: 'rl-col', title: rlMes(k) + ': vendas ' + fnEur0(v) + (be ? ' · ' + Math.round(v / be * 100) + '% do break-even' : '') }, [
+        h('span', null, v ? fnEur0(v) : ''),
+        h('i', { style: 'height:' + Math.max(1, v / mx * 100) + '%;opacity:' + (i < i0 ? '.35' : '1') + ';background:' + (ok ? 'var(--fn-in)' : 'color-mix(in srgb,var(--accent) 60%,transparent)') }),
+        h('small', null, fnMesCurto(k))]));
+    });
+    if (be) bar.appendChild(h('div', { title: 'Break-even ' + fnEur0(be), style: 'position:absolute;left:10px;right:0;bottom:calc(22px + (100% - 22px) * ' + (be / mx) + ');border-top:2px dashed var(--fn-out);pointer-events:none' },
+      [h('span', { style: 'position:absolute;right:0;top:-18px;font-size:.6875rem;font-family:var(--mono);color:var(--fn-out);background:var(--surface);padding:0 4px' }, 'break-even ' + fnEur0(be))]));
+    graf.appendChild(bar);
+    zona.appendChild(fnCard('Vendas de cada mês e o break-even', 'meses claros = arranque', [graf]));
+    /* ---- tabela da operação ---- */
+    var cab = h('tr', null, [h('th', null, 'Operação')].concat(meses.map(function(m){ return h('th', null, rlMes(m)); })).concat([h('th', { class: 't' }, 'Média/mês')]));
+    var tb = h('tbody');
+    var mediaCel = function(a, sinal){ var v = med(a) * sinal; return h('td', { class: 't ' + rlCls(v) }, rlNum(v)); };
+    var linha = function(nome, a, sinal, cls){ tb.appendChild(h('tr', { class: cls || '' }, [h('td', null, nome)].concat(a.map(function(v, i){ return h('td', { class: rlCls(v * sinal), style: i < i0 ? 'opacity:.45' : '' }, rlNum(v * sinal)); })).concat([mediaCel(a, sinal)]))); };
+    var bloco = function(titulo, total, sec, sinal){
+      linha(titulo, total, sinal, 'sec');
+      Object.keys(linhas[sec]).sort(function(a, b){ return med(linhas[sec][b]) - med(linhas[sec][a]); }).forEach(function(n){ linha(n, linhas[sec][n], sinal); });
+    };
+    bloco('Vendas', vendas, 'vendas', 1);
+    bloco('Custos variáveis', varis, 'variaveis', -1);
+    linha('Margem de contribuição', meses.map(function(_, i){ return vendas[i] - varis[i]; }), 1, 'sec');
+    bloco('Custos fixos', fixos, 'fixos', -1);
+    linha('Resultado da operação', resOp, 1, 'res');
+    linha('% do break-even', be ? vendas.map(function(v){ return v / be * 100; }) : z(), 1, '');
+    tb.lastChild.querySelectorAll('td').forEach(function(td, j){ if (j > 0) td.textContent = be ? td.textContent.replace(' €', ' %') : '—'; td.classList.remove('rl-neg', 'rl-pos'); });
+    zona.appendChild(fnCard('Operação da loja, mês a mês', '', [
+      h('p', { class: 'fn-nota', style: 'margin:0 0 8px' }, 'Só a operação: vendas, custos variáveis e fixos da empresa, incluindo os que o sócio pagou da conta dele. Ficam de fora os suprimentos, as devoluções ao sócio e as obras e equipamento (investimento). Fixo ou variável segue a marca «custo fixo» de cada categoria, em Categorias.'),
+      h('div', { class: 'fn-scroll' }, [h('table', { class: 'rl-mapa' }, [h('thead', null, [cab]), tb])])]));
+    var tInv = Object.keys(linhas.invest).reduce(function(s, n){ return s + linhas.invest[n].reduce(function(a, b){ return a + b; }, 0); }, 0);
+    var nSem = semCat.reduce(function(a, b){ return a + b; }, 0);
+    zona.appendChild(h('p', { class: 'fn-nota' }, 'Investimento (obras e equipamento) no período: ' + fnEur0(tInv) + '.' + (nSem > 0.5 ? ' Há ' + fnEur0(nSem) + ' por categorizar nas contas da empresa, contados como variáveis.' : '')));
+  }, function(e){ clear(zona); zona.appendChild(fnVazio('Não foi possível ler.', e.message)); });
 }
