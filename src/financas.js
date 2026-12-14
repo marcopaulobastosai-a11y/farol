@@ -2708,6 +2708,9 @@ function instalar(app) {
            liquida ou deduz; o DUC (IVA ao Estado) sai, e a retencao da renda,
            que tambem se paga no DUC, junta-se a renda. */
         semIva: b.semIva !== false,
+        /* Mostrar com IVA: o calculo e sem IVA, mas vendas e custos aparecem
+           como se recebem e pagam, com o IVA ao Estado numa linha. */
+        verComIva: b.verComIva !== false,
         ivaVendas: isFinite(Number(b.ivaVendas)) && b.ivaVendas !== '' && b.ivaVendas !== null ? Math.max(0, Math.min(30, Number(b.ivaVendas))) : 23,
         ivaCat: {},
         retencaoRenda: isFinite(Number(b.retencaoRenda)) && b.retencaoRenda !== '' && b.retencaoRenda !== null ? cent(Math.max(0, Number(b.retencaoRenda))) : 275
