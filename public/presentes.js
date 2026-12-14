@@ -152,6 +152,19 @@ var PR_CSS = [
   '.pr-fi-l .t{flex:1;min-width:0}',
   '.pr-fi-l small{color:var(--muted)}',
   '.pr-fi-h{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:8px 0 2px}',
+  '#view-presentes .pr-escolha{display:flex;flex-wrap:wrap;gap:6px}',
+  '#view-presentes .pr-escolha .pr-vazia{flex:1 1 auto}',
+  '#view-presentes .pr-nao{font:inherit;font-size:.82rem;font-weight:700;color:var(--muted);background:var(--line-soft);border:0;border-radius:10px;padding:10px 12px;cursor:pointer}',
+  '#view-presentes .pr-fora{grid-column:1/-1;border:1px dashed var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}',
+  '#view-presentes .pr-fora h4{margin:0;font-size:.8rem;color:var(--muted);font-weight:700}',
+  '#view-presentes .pr-fora .lst{display:flex;flex-wrap:wrap;gap:6px}',
+  '#view-presentes .pr-fora .lst button{font:inherit;font-size:.8rem;min-height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);cursor:pointer;text-decoration:line-through}',
+  '#view-presentes .pr-fora .lst button:hover{text-decoration:none;color:var(--ink)}',
+  '.pr-dlg .pr-quem{display:flex;flex-direction:column;gap:2px;max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px}',
+  '.pr-dlg .pr-quem h5{margin:8px 0 2px;font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}',
+  '.pr-dlg .pr-quem label{flex-direction:row;align-items:center;gap:8px;font-weight:500}',
+  '.pr-dlg .pr-quem label small{color:var(--muted);margin-left:auto}',
+  '.pr-dlg .pr-quem input{width:auto;min-height:0}',
   '@media (max-width:1100px){#view-presentes .pr-cartoes{grid-template-columns:1fr}}',
   '@media (max-width:900px){',
   '  #view-presentes .pr-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}',
@@ -205,6 +218,13 @@ function prJson(url, metodo, corpo){
     body: corpo === undefined ? undefined : JSON.stringify(corpo) });
 }
 function prDest(id){ return ((PR.d && PR.d.destinatarios) || []).find(function(d){ return d.id === id; }) || null; }
+/* Quem nao recebe presente na ocasiao aberta. */
+function prFora(id){ return !!(PR.d && PR.d.fora && PR.d.fora.indexOf(id) >= 0); }
+function prPorFora(destId, fora){
+  var d = PR.d; if (!d || !d.ocasiao) return;
+  prJson('/api/presentes/fora', 'PUT', { ocasiao_id: d.ocasiao.id, destinatario_id: destId, fora: fora })
+    .then(function(x){ prReceber(x); prRender(); }).catch(function(e){ toast(e.message); });
+}
 function prDaOc(){
   var d = PR.d; if (!d || !d.ocasiao) return [];
   return d.presentes.filter(function(p){ return p.ocasiao_id === d.ocasiao.id; });
@@ -407,6 +427,7 @@ function prFiltros(sec){
     if (c){ clear(c); prCartoes(c); }
   });
   f.appendChild(q);
+  f.appendChild(prBtn('Quem recebe / acrescentar', 'pr-link', function(){ prDlgQuem(); }));
   f.appendChild(prBtn('+ Pessoa', 'pr-link', function(){ prDlgDest(null); }));
   sec.appendChild(f);
 }
@@ -417,10 +438,14 @@ function prCartoes(box){
   var faixa = PR.estado ? PR_FAIXA.find(function(x){ return x[0] === PR.estado; })[1] : null;
   var q = String(PR.q || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   var norm = function(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
-  var n = 0;
+  var n = 0, fora = [];
   d.destinatarios.forEach(function(dest, i){
     if (!dest.ativo) return;
     if (PR.grupo !== 'Todos' && (dest.grupo || 'Sem grupo') !== PR.grupo) return;
+    if (prFora(dest.id)){
+      if (!faixa && (!q || norm(dest.nome).indexOf(q) >= 0)) fora.push(dest);
+      return;
+    }
     var todos = lista.filter(function(p){ return p.destinatario_id === dest.id; });
     var deles = faixa ? todos.filter(function(p){ return faixa.indexOf(p.estado) >= 0; }) : todos;
     if (faixa && !deles.length) return;
@@ -450,7 +475,10 @@ function prCartoes(box){
     h.appendChild(tt);
     c.appendChild(h);
     if (!todos.length){
-      c.appendChild(prBtn('Ainda sem presente — + ideia para ' + dest.nome, 'pr-vazia', function(){ prDlgPresente(null, { destinatario_id: dest.id }); }));
+      var esc = el('div', 'pr-escolha');
+      esc.appendChild(prBtn('Ainda sem presente — + ideia para ' + dest.nome, 'pr-vazia', function(){ prDlgPresente(null, { destinatario_id: dest.id }); }));
+      esc.appendChild(prBtn('Não oferecer', 'pr-nao', function(){ prPorFora(dest.id, true); }));
+      c.appendChild(esc);
     }
     deles.forEach(function(p){
       var l = el('button', 'pr-l'); l.type = 'button';
@@ -467,7 +495,92 @@ function prCartoes(box){
     if (desejos) c.appendChild(el('div', 'pr-desejos', desejos + ' na lista de desejos'));
     box.appendChild(c);
   });
-  if (!n) box.appendChild(el('p', 'muted', d.destinatarios.length ? 'Nada com estes filtros.' : 'Ainda não há pessoas. «+ Pessoa» ou «+ Presente» para começar.'));
+  if (!n && !fora.length) box.appendChild(el('p', 'muted', d.destinatarios.length ? 'Nada com estes filtros.' : 'Ainda não há pessoas. «+ Pessoa» ou «+ Presente» para começar.'));
+  if (fora.length){
+    var fx = el('div', 'pr-fora');
+    fx.appendChild(el('h4', null, 'Não recebem presente em ' + d.ocasiao.nome + ' · ' + fora.length + ' — toque para voltar a oferecer'));
+    var lst = el('div', 'lst');
+    fora.forEach(function(dest){
+      var b = prBtn(dest.nome, null, function(){ prPorFora(dest.id, false); });
+      b.title = 'Voltar a oferecer a ' + dest.nome;
+      lst.appendChild(b);
+    });
+    fx.appendChild(lst);
+    box.appendChild(fx);
+  }
+}
+
+/* Escolher de uma vez a quem se oferece nesta ocasiao. */
+function prDlgQuem(){
+  var d = PR.d; if (!d || !d.ocasiao) return;
+  var j = prDialogo('Quem recebe presente · ' + d.ocasiao.nome);
+  var f = j.f;
+  f.appendChild(el('p', null, 'Marque a quem quer oferecer. Quem fica sem marca sai do «Sem presente» e do orçamento desta ocasião (nas outras continua).'));
+  var caixas = [];
+  var lista = el('div', 'pr-quem');
+  prGrupos().forEach(function(g){
+    var deles = d.destinatarios.filter(function(x){ return x.ativo && (x.grupo || 'Sem grupo') === g; });
+    if (!deles.length) return;
+    lista.appendChild(el('h5', null, g));
+    deles.forEach(function(dest){
+      var l = el('label');
+      var cb = el('input'); cb.type = 'checkbox'; cb.checked = !prFora(dest.id);
+      l.appendChild(cb); l.appendChild(el('span', null, dest.nome));
+      var n = prDaOc().filter(function(p){ return p.destinatario_id === dest.id; }).length;
+      if (n) l.appendChild(el('small', null, n + ' presente' + (n === 1 ? '' : 's')));
+      lista.appendChild(l);
+      caixas.push([dest.id, cb]);
+    });
+  });
+  var at = el('div', 'pr-escolha');
+  at.appendChild(prBtn('Marcar todos', 'btn', function(){ caixas.forEach(function(x){ x[1].checked = true; }); }));
+  at.appendChild(prBtn('Desmarcar todos', 'btn', function(){ caixas.forEach(function(x){ x[1].checked = false; }); }));
+  f.appendChild(at);
+  f.appendChild(lista);
+
+  /* Acrescentar: pessoas do Farol que ainda nao estao na lista, ou nomes novos. */
+  var ligadas = d.destinatarios.map(function(x){ return x.person_id; }).filter(Boolean);
+  var porPor = d.pessoas.filter(function(p){ return ligadas.indexOf(p.id) < 0; });
+  var novasFarol = [];
+  var ac = el('div', 'pr-quem');
+  ac.appendChild(el('h5', null, 'Acrescentar pessoas'));
+  porPor.forEach(function(p){
+    var l = el('label');
+    var cb = el('input'); cb.type = 'checkbox';
+    l.appendChild(cb); l.appendChild(el('span', null, p.name)); l.appendChild(el('small', null, 'pessoa do Farol'));
+    ac.appendChild(l);
+    novasFarol.push([p, cb]);
+  });
+  var nomes = prCampo(ac, 'Outros nomes (um por linha)', 'textarea', '', { placeholder: 'Tia Rosa\nFamília Silva' });
+  var gNovo = prCampo(ac, 'Grupo das pessoas novas', 'text', PR.grupo !== 'Todos' && PR.grupo !== 'Sem grupo' ? PR.grupo : '', { placeholder: 'Family, Amigos…' });
+  var dl = el('datalist'); dl.id = 'prGruposDlQ';
+  prGrupos().forEach(function(x){ if (x !== 'Sem grupo'){ var o = el('option'); o.value = x; dl.appendChild(o); } });
+  ac.appendChild(dl); gNovo.setAttribute('list', 'prGruposDlQ');
+  f.appendChild(ac);
+
+  prAcoes(f, null, function(ok){
+    var foraIds = caixas.filter(function(x){ return !x[1].checked; }).map(function(x){ return x[0]; });
+    var existentes = d.destinatarios.map(function(x){ return String(x.nome).toLowerCase(); });
+    var novas = novasFarol.filter(function(x){ return x[1].checked; })
+      .map(function(x){ return { nome: x[0].name, person_id: x[0].id }; })
+      .concat(String(nomes.value || '').split(/\n/).map(function(t){ return t.trim(); }).filter(Boolean)
+        .map(function(t){ return { nome: t, person_id: null }; }))
+      .filter(function(x, i, a){
+        var k = x.nome.toLowerCase();
+        return existentes.indexOf(k) < 0 && a.findIndex(function(y){ return y.nome.toLowerCase() === k; }) === i;
+      });
+    ok.disabled = true;
+    var cadeia = Promise.resolve();
+    novas.forEach(function(x){
+      cadeia = cadeia.then(function(){
+        return prJson('/api/presentes/destinatarios', 'POST', { nome: x.nome, person_id: x.person_id, grupo: gNovo.value, ocasiao_id: d.ocasiao.id });
+      });
+    });
+    cadeia.then(function(){ return prJson('/api/presentes/fora', 'PUT', { ocasiao_id: d.ocasiao.id, fora: foraIds }); })
+      .then(function(x){ j.dlg.close(); prReceber(x); prRender(); if (novas.length) toast(novas.length + (novas.length === 1 ? ' pessoa acrescentada.' : ' pessoas acrescentadas.')); })
+      .catch(function(e){ ok.disabled = false; toast(e.message); });
+  });
+  j.dlg.showModal();
 }
 
 function prLado(lado){
@@ -534,7 +647,7 @@ function prOrcamento(sec){
     var s = el('span'); var i = el('i'); i.style.background = x[0]; s.appendChild(i); s.appendChild(document.createTextNode(x[1])); leg.appendChild(s);
   });
   s1.appendChild(leg);
-  var linhas = d.destinatarios.filter(function(x){ return x.ativo; }).map(function(dest){
+  var linhas = d.destinatarios.filter(function(x){ return x.ativo && !prFora(x.id); }).map(function(dest){
     var deles = lista.filter(function(p){ return p.destinatario_id === dest.id; });
     var c = deles.filter(function(p){ return p.estado !== 'ideia'; }).reduce(function(s, p){ return s + (p.preco || 0); }, 0);
     var i = deles.filter(function(p){ return p.estado === 'ideia'; }).reduce(function(s, p){ return s + (p.preco || 0); }, 0);
@@ -820,6 +933,13 @@ function prDlgDest(dest){
     });
     b.appendChild(prBtn('+ desejo', 'btn', function(){ j.dlg.close(); prDlgPresente(null, { destinatario_id: dest.id, ocasiao_id: null }); }));
     f.appendChild(b);
+    var foraCb = null;
+    if (d.ocasiao){
+      var fl = el('label'); fl.style.flexDirection = 'row'; fl.style.alignItems = 'center'; fl.style.gap = '8px';
+      foraCb = el('input'); foraCb.type = 'checkbox'; foraCb.checked = !prFora(dest.id); foraCb.style.width = 'auto'; foraCb.style.minHeight = '0';
+      fl.appendChild(foraCb); fl.appendChild(document.createTextNode('Oferecer presente em ' + d.ocasiao.nome));
+      f.appendChild(fl);
+    }
     var at = el('label'); at.style.flexDirection = 'row'; at.style.alignItems = 'center'; at.style.gap = '8px';
     var cb = el('input'); cb.type = 'checkbox'; cb.checked = !dest.ativo; cb.style.width = 'auto'; cb.style.minHeight = '0';
     at.appendChild(cb); at.appendChild(document.createTextNode('Esconder da lista (já não se oferece)'));
@@ -838,6 +958,11 @@ function prDlgDest(dest){
     if (!novo) corpo.ativo = !cb.checked;
     ok.disabled = true;
     (novo ? prJson('/api/presentes/destinatarios', 'POST', corpo) : prJson('/api/presentes/destinatarios/' + dest.id, 'PATCH', corpo))
+      .then(function(x){
+        if (!novo && foraCb && d.ocasiao && foraCb.checked === prFora(dest.id))
+          return prJson('/api/presentes/fora', 'PUT', { ocasiao_id: d.ocasiao.id, destinatario_id: dest.id, fora: !foraCb.checked });
+        return x;
+      })
       .then(function(x){ j.dlg.close(); prReceber(x); prRender(); })
       .catch(function(e){ ok.disabled = false; toast(e.message); });
   });

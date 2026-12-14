@@ -1461,6 +1461,13 @@ CREATE TABLE IF NOT EXISTS presentes_orcamentos (
   valor           NUMERIC(12,2) NOT NULL,
   PRIMARY KEY (ocasiao_id, destinatario_id)
 );
+-- A quem NAO se oferece numa ocasiao (14 dez 2026). Quem esta aqui sai do
+-- «Sem presente» e do orcamento por pessoa dessa ocasiao; nas outras continua.
+CREATE TABLE IF NOT EXISTS presentes_fora (
+  ocasiao_id      INTEGER NOT NULL REFERENCES presentes_ocasioes(id) ON DELETE CASCADE,
+  destinatario_id INTEGER NOT NULL REFERENCES presentes_destinatarios(id) ON DELETE CASCADE,
+  PRIMARY KEY (ocasiao_id, destinatario_id)
+);
 
 -- Riscar um passo da tarefa de embrulhar passa o presente a «embrulhado»;
 -- tirar o risco volta a «chegou». O passo chama-se «<pessoa> — <presente>».

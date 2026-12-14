@@ -100,6 +100,10 @@ async function estado(pedida) {
   if (oc) (await all('SELECT destinatario_id, valor::float AS valor FROM presentes_orcamentos WHERE ocasiao_id = $1', [oc.id]))
     .forEach((r) => { orc[r.destinatario_id] = r.valor; });
 
+  const fora = oc ? (await all('SELECT destinatario_id FROM presentes_fora WHERE ocasiao_id = $1', [oc.id]))
+    .map((r) => r.destinatario_id) : [];
+  const foraSet = new Set(fora);
+
   const daOc = presentes.filter((p) => oc && p.ocasiao_id === oc.id);
   const porEstado = {};
   ESTADOS.forEach((e) => { porEstado[e] = 0; });
@@ -107,7 +111,7 @@ async function estado(pedida) {
   const gasto = daOc.filter((p) => p.estado !== 'ideia').reduce((s, p) => s + (p.preco || 0), 0);
   const ideias = daOc.filter((p) => p.estado === 'ideia').reduce((s, p) => s + (p.preco || 0), 0);
   const comPresente = new Set(daOc.map((p) => p.destinatario_id));
-  const ativos = destinatarios.filter((d) => d.ativo);
+  const ativos = destinatarios.filter((d) => d.ativo && !foraSet.has(d.id));
   const resumo = {
     total: daOc.length,
     gasto: Math.round(gasto * 100) / 100,
@@ -136,7 +140,7 @@ async function estado(pedida) {
   });
 
   return {
-    hoje, ocasioes: lista, ocasiao: oc, destinatarios, presentes, orcamentos: orc, resumo, aniversarios,
+    hoje, ocasioes: lista, ocasiao: oc, destinatarios, presentes, orcamentos: orc, fora, resumo, aniversarios,
     pessoas: pessoas.map((p) => ({ id: p.id, name: p.name })),
     estados: ESTADOS
   };
@@ -285,6 +289,29 @@ function instalar(app, opcoes) {
       if (!r.length) return res.status(404).json({ error: 'Pessoa não encontrada.' });
       res.json(await estado(inteiro(req.query.ocasiao)));
     } catch (err) { falha(res, err, 'DELETE destinatario'); }
+  });
+
+  /* A quem nao se oferece nesta ocasiao: {ocasiao_id, fora: [ids]} substitui a
+     lista toda; {ocasiao_id, destinatario_id, fora: true|false} muda uma pessoa. */
+  app.put('/api/presentes/fora', async (req, res) => {
+    const b = req.body || {};
+    const oc = inteiro(b.ocasiao_id);
+    if (!oc) return res.status(400).json({ error: 'Falta a ocasião.' });
+    try {
+      if (Array.isArray(b.fora)) {
+        const ids = b.fora.map(inteiro).filter(Boolean);
+        await query('DELETE FROM presentes_fora WHERE ocasiao_id = $1 AND NOT (destinatario_id = ANY($2::int[]))', [oc, ids]);
+        if (ids.length) await query(
+          `INSERT INTO presentes_fora (ocasiao_id, destinatario_id)
+           SELECT $1, d.id FROM presentes_destinatarios d WHERE d.id = ANY($2::int[]) ON CONFLICT DO NOTHING`, [oc, ids]);
+      } else {
+        const d = inteiro(b.destinatario_id);
+        if (!d) return res.status(400).json({ error: 'Falta a pessoa.' });
+        if (b.fora) await query('INSERT INTO presentes_fora (ocasiao_id, destinatario_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [oc, d]);
+        else await query('DELETE FROM presentes_fora WHERE ocasiao_id = $1 AND destinatario_id = $2', [oc, d]);
+      }
+      res.json(await estado(oc));
+    } catch (err) { falha(res, err, 'fora'); }
   });
 
   app.put('/api/presentes/orcamentos', async (req, res) => {
