@@ -151,7 +151,9 @@ function fn_financas_movimentos(corpo){
       return s;
     };
     f1.appendChild(caixa('Âmbito', [['','Pessoal e profissional'],['pessoal','Pessoal'],['profissional','Profissional'],['investimentos','Investimentos']], FN.ambito === 'tudo' ? '' : FN.ambito,
-      function(v){ FN.ambito = v || 'tudo'; FN.cache = {}; fnGuardar(); fnRender(); }));
+      function(v){ FN.ambito = v || 'tudo'; FN.cache = {};
+        FN.mov.conta = String(FN.mov.conta || '').split(',').filter(Boolean).filter(function(id){ var c = fnConta(Number(id)); return c && fnContaNoAmbito(c); }).join(',');
+        fnGuardar(); fnRender(); }));
     /* Credito ou debito: outra pergunta que a do estado, pode-se ver «por
        categorizar» so das saidas. */
     f1.appendChild(caixa('Entradas ou saídas', [['','Entradas e saídas'],['credito','Só entradas'],['debito','Só saídas']], FN.mov.sinal, function(v){ FN.mov.sinal = v; mudar(); }));
@@ -697,8 +699,11 @@ function fnMovJanela(m){
 /* O filtro das contas: todas, uma, ou várias. Um botão como os outros
    filtros, que abre a lista com a data do último extrato de cada conta. */
 function fnFiltroContas(depois){
-  var contas = FN.base.contas.filter(function(c){ return c.ativo; });
-  var sel = String(FN.mov.conta || '').split(',').filter(Boolean);
+  var contas = FN.base.contas.filter(function(c){ return c.ativo && fnContaNoAmbito(c); });
+  /* Uma conta escolhida que não é do âmbito (Pessoal, Profissional,
+     Investimentos) deixa de contar: a lista e o filtro só têm as do âmbito. */
+  var sel = String(FN.mov.conta || '').split(',').filter(Boolean).filter(function(id){ var c = fnConta(Number(id)); return c && fnContaNoAmbito(c); });
+  if (sel.join(',') !== String(FN.mov.conta || '')) FN.mov.conta = sel.join(',');
   var rot = !sel.length ? 'Todas as contas' : sel.length === 1 ? ((fnConta(Number(sel[0])) || {}).nome || '1 conta') : sel.length + ' contas';
   var caixa = h('div', { class: 'fn-contas-pop', style: 'display:none;position:absolute;z-index:30;top:calc(100% + 4px);left:0;min-width:280px;max-height:360px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:6px' });
   var aplicar = function(lista){ FN.mov.conta = lista.join(','); FN.mov.sel = {}; document.removeEventListener('click', fora); if (depois) depois(); else fnRender('financas'); };

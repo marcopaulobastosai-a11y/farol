@@ -329,6 +329,15 @@ function fnQs(o){
   return Object.keys(o).filter(function(k){ return o[k] !== '' && o[k] != null; })
     .map(function(k){ return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&');
 }
+/* A conta pertence ao âmbito escolhido? (a mesma regra do servidor:
+   investimentos à parte; pessoal = contas pessoais; profissional = as outras) */
+function fnContaNoAmbito(c){
+  var amb = FN.ambito || 'tudo', inv = c.tipo === 'investimento';
+  if (amb === 'pessoal') return !!c.pessoal && !inv;
+  if (amb === 'profissional') return !c.pessoal && !inv;
+  if (amb === 'investimentos') return inv;
+  return true;
+}
 function fnFiltro(){ return { ambito: FN.ambito, area: FN.area, mes: FN.mes }; }
 
 /* Depois de gravar: esquece o que estava lido e volta a desenhar. */
@@ -798,7 +807,7 @@ function fnCarregar(alvo, promessa, desenhar){
 function fnSegAmbito(){
   var seg = h('div', { class: 'fn-seg', role: 'group', 'aria-label': 'Âmbito' });
   [['tudo','Tudo'],['pessoal','Pessoal'],['profissional','Profissional'],['investimentos','Investimentos']].forEach(function(o){
-    seg.appendChild(h('button', { type: 'button', class: FN.ambito === o[0] ? 'on' : '', onclick: function(){ FN.ambito = o[0]; FN.cache = {}; fnGuardar(); fnRender(); } }, o[1]));
+    seg.appendChild(h('button', { type: 'button', class: FN.ambito === o[0] ? 'on' : '', onclick: function(){ FN.ambito = o[0]; FN.cache = {}; if (FN.mov) FN.mov.conta = String(FN.mov.conta || '').split(',').filter(Boolean).filter(function(id){ var c = fnConta(Number(id)); return c && fnContaNoAmbito(c); }).join(','); fnGuardar(); fnRender(); } }, o[1]));
   });
   return seg;
 }
