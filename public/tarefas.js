@@ -1320,6 +1320,12 @@ function tfRenderDetalhe(base){
   sd.appendChild(axBloco(t));
   det.appendChild(sd);
 
+  /* Envio do extrato do cartão da empresa: as compras do período do extrato
+     (28 do mês anterior a 27 do mês da tarefa), cada uma com o seu pé
+     («Por apresentar» / «Apresentada»), para as marcar daqui (18 dez). */
+  var mExt = /Envio de Extratos Cart[ãa]o de Cr[ée]dito\s+(\d{1,2})\/(\d{4})/i.exec(t.title || '');
+  if (mExt) det.appendChild(tfDespesasDoExtrato(t, Number(mExt[1]), Number(mExt[2])));
+
   /* Um pagamento que junta faturas (o do senhorio): cada fatura com o seu
      valor, e o total e o que se transfere. O valor vem da fatura quando ela
      entra pela caixa; uma ligada a mao escreve-se aqui. */
@@ -2245,3 +2251,72 @@ tfRenderSide = function(){
 };
 
 if (window.G && G.tasks && G.tasks.length) tfRender();
+
+/* As despesas do extrato do cartão da empresa, dentro da tarefa do envio. */
+function tfDespesasDoExtrato(t, mes, ano){
+  var sec = el('div', 'tf-sec');
+  var lbl = el('div', 'tf-lbl', 'Despesas do extrato');
+  sec.appendChild(lbl);
+  var caixa = el('div');
+  caixa.appendChild(el('p', 'tf-ext-nota', 'A ler…'));
+  sec.appendChild(caixa);
+  var p2 = function(n){ return String(n).padStart(2, '0'); };
+  var ant = mes === 1 ? [ano - 1, 12] : [ano, mes - 1];
+  var de = ant[0] + '-' + p2(ant[1]) + '-28', ate = ano + '-' + p2(mes) + '-27';
+  var desenhar = function(){
+    apiGestao('/api/financas/base').then(function(b){
+      /* O cartão da empresa: uma conta-cartão com empresa (o MC Corporate). */
+      var cs = (b.contas || []).filter(function(c){ return c.empresa_id && c.ativo && /cart/i.test((c.tipo || '') + ' ' + (c.nome || '')); });
+      if (!cs.length) { clear(caixa); caixa.appendChild(el('p', 'tf-ext-nota', 'Não encontrei a conta do cartão da empresa no Farol.')); return null; }
+      var c = cs[0];
+      return apiGestao('/api/financas/movimentos?conta=' + c.id + '&de=' + de + '&ate=' + ate + '&limite=500&ambito=tudo').then(function(r){
+        var ms = (r.movimentos || []).filter(function(m){ return Number(m.valor) < 0; })
+          .sort(function(a, b2){ return a.data < b2.data ? -1 : a.data > b2.data ? 1 : a.id - b2.id; });
+        clear(caixa);
+        var feitas = ms.filter(function(m){ return m.repres_estado === 'apresentada'; }).length;
+        var soma = ms.reduce(function(s2, m){ return s2 + Math.abs(Number(m.valor)); }, 0);
+        lbl.textContent = 'Despesas do extrato · ' + feitas + '/' + ms.length + ' apresentadas';
+        caixa.appendChild(el('p', 'tf-ext-nota', c.nome + ' · ' + tfDataCurta(de) + ' a ' + tfDataCurta(ate) + ' · ' + tfEuros(soma)));
+        if (!ms.length) { caixa.appendChild(el('p', 'tf-ext-nota', 'Sem compras neste período.')); return; }
+        var mudar = function(ids, estado, btn){
+          if (btn) btn.disabled = true;
+          return apiGestao('/api/financas/movimentos/reembolsar', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: ids, empresa_id: c.empresa_id, estado: estado }) })
+            .then(function(){ toast(ids.length + (ids.length === 1 ? ' despesa' : ' despesas') + (estado === 'apresentada' ? ' apresentada' + (ids.length === 1 ? '' : 's') : ' por apresentar') + '.'); desenhar(); })
+            .catch(function(){ if (btn) btn.disabled = false; toast('Não deu para mudar o estado.'); });
+        };
+        ms.forEach(function(m){
+          var ok = m.repres_estado === 'apresentada';
+          var l = el('div', 'tf-it tf-ext' + (ok ? ' done' : ''));
+          l.appendChild(tfCaixa({ status: ok ? 'concluida' : 'aberta' }, function(){ mudar([m.id], ok ? 'registada' : 'apresentada'); }));
+          var nome = el('span', 'tf-ext-nome', (m.titulo || m.descricao || '').replace(/\s*\d{7}\/\d+\s*$/, ''));
+          l.appendChild(el('span', 'tf-ext-data', tfDataCurta(m.data)));
+          l.appendChild(nome);
+          l.appendChild(el('span', 'tf-ext-val', tfEuros(Math.abs(Number(m.valor)))));
+          l.appendChild(el('span', 'tf-ext-pe ' + (ok ? 'ok' : ''), ok ? 'Apresentada' : 'Por apresentar'));
+          caixa.appendChild(l);
+        });
+        var falta = ms.filter(function(m){ return m.repres_estado !== 'apresentada'; }).map(function(m){ return m.id; });
+        var bar = el('div', 'tf-ext-bar');
+        if (falta.length) {
+          var bt = el('button', 'btn small primary', 'Marcar todas como apresentadas (' + falta.length + ')');
+          bt.type = 'button';
+          bt.addEventListener('click', function(){ mudar(falta, 'apresentada', bt); });
+          bar.appendChild(bt);
+        } else bar.appendChild(el('span', 'tf-ext-nota', 'Todas apresentadas.'));
+        caixa.appendChild(bar);
+      });
+    }).catch(function(){ clear(caixa); caixa.appendChild(el('p', 'tf-ext-nota', 'Não foi possível ler as despesas.')); });
+  };
+  desenhar();
+  if (!document.getElementById('tf-ext-css')) {
+    var st = document.createElement('style'); st.id = 'tf-ext-css';
+    st.textContent = '.tf-ext{gap:8px;align-items:center;font-size:.8125rem}.tf-ext-data{font-family:var(--mono);color:var(--muted);min-width:52px}' +
+      '.tf-ext-nome{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tf-ext-val{font-family:var(--mono);min-width:72px;text-align:right}' +
+      '.tf-ext-pe{font-size:.6875rem;padding:2px 8px;border-radius:999px;background:var(--warn-soft);white-space:nowrap}.tf-ext-pe.ok{background:var(--good-soft,#e3f3ea)}' +
+      '.tf-ext-ok{color:var(--good,#2e7d4f)}.tf-ext-falta{color:var(--bad,#b3261e)}.tf-ext-nota{font-size:.75rem;color:var(--muted);margin:2px 0 6px}' +
+      '.tf-ext-bar{margin-top:8px}.tf-it.tf-ext.done .tf-ext-nome{text-decoration:none;opacity:.7}';
+    document.head.appendChild(st);
+  }
+  return sec;
+}
