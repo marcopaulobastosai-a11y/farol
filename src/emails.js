@@ -423,7 +423,11 @@ async function preparar(taskId, porGravar) {
     'lista dos anexos': listaAnexos,
     referencia: t.payment_ref || '',
     pessoa: t.pessoas || '',
-    descricao: descricaoDe(t.notes)
+    descricao: descricaoDe(t.notes),
+    /* O mes a que a tarefa respeita, lido do titulo («… 11/2026 …» ->
+       «novembro de 2026»): o prazo cai no mes seguinte e o {mes} enganava. */
+    'mes do titulo': (function(){ const m = /(?<![\d/])(0?[1-9]|1[0-2])\/(\d{4})(?![\d/])/.exec(t.title || '');
+      return m ? MESES[Number(m[1]) - 1] + ' de ' + m[2] : ''; })()
   };
   const modeloTexto = (d && d.texto) || (ehPagamento ? TEXTO_BASE : TEXTO_TAREFA);
   let corpo = preencher(modeloTexto, v);
