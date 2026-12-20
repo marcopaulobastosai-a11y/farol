@@ -875,25 +875,53 @@ function fnEscolherArea(m, conta){
   var dlg = h('dialog', { class: 'ib-dlg' });
   var fechar = function(){ try { dlg.close(); } catch (e) {} if (dlg.parentNode) dlg.parentNode.removeChild(dlg); };
   var ctxConta = conta && conta.context_id ? fnCtx(conta.context_id) : null;
-  var sel = fnSelAreas(m.context_id, ctxConta ? '— a da conta: ' + ctxConta.name + ' —' : '— sem área —');
   var gravar = function(v){
     fnApi('/api/financas/movimentos/' + m.id, 'PATCH', { context_id: v ? Number(v) : null }).then(function(){
       fechar(); fnMovAtualizar(m.id);
     }, fnErro);
   };
-  var valorDe = function(){ var x = sel.querySelector ? (sel.tagName === 'SELECT' ? sel : sel.querySelector('select')) : sel; return x ? x.value : ''; };
-  dlg.appendChild(h('div', { class: 'ib-dlgc' }, [
+  /* A lista fica dentro da janela (uma lista que abre por cima nao passa a
+     frente de um <dialog>): procura em cima, um toque escolhe e grava. */
+  var cs = ((window.G && G.contextos) || []).filter(function(c){ return c.active !== false; });
+  var itens = [];
+  cs.filter(function(c){ return !c.parent_id; }).forEach(function(a){
+    itens.push({ id: a.id, nome: a.name, sub: false });
+    cs.filter(function(c){ return c.parent_id === a.id; }).forEach(function(sub){ itens.push({ id: sub.id, nome: a.name + ' › ' + sub.name, sub: true }); });
+  });
+  var lista = h('div', { class: 'fn-area-lista' });
+  var procura = h('input', { type: 'search', class: 'fn-in', placeholder: 'Procurar área…', 'aria-label': 'Procurar área' });
+  var sa = function(t){ return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); };
+  var desenhar = function(){
+    lista.innerHTML = '';
+    var q = sa(procura.value).trim();
+    var vis = itens.filter(function(it){ return !q || sa(it.nome).indexOf(q) >= 0; });
+    if (!q) lista.appendChild(h('button', { type: 'button', class: 'fn-area-op' + (!m.context_id ? ' on' : ''), onclick: function(){ gravar(null); } },
+      ctxConta ? 'A da conta: ' + ctxConta.name : '— sem área —'));
+    vis.forEach(function(it){
+      lista.appendChild(h('button', { type: 'button', class: 'fn-area-op' + (it.sub ? ' sub' : '') + (m.context_id === it.id ? ' on' : ''), onclick: function(){ gravar(it.id); } }, it.nome));
+    });
+    if (!vis.length) lista.appendChild(h('p', { class: 'fn-muted', style: 'padding:6px 8px' }, 'Nenhuma área com esse nome.'));
+  };
+  procura.addEventListener('input', desenhar);
+  procura.addEventListener('keydown', function(e){ if (e.key === 'Enter') { var b = lista.querySelector('.fn-area-op'); if (b) b.click(); } });
+  desenhar();
+  if (!document.getElementById('fnAreaCss')) {
+    var st = document.createElement('style'); st.id = 'fnAreaCss';
+    st.textContent = '.fn-area-lista{max-height:min(50vh,360px);overflow:auto;margin:8px 0 4px;border:1px solid var(--line);border-radius:10px;padding:4px}' +
+      '.fn-area-op{display:block;width:100%;text-align:left;background:none;border:0;border-radius:7px;padding:7px 10px;font:inherit;font-size:.875rem;color:var(--ink);cursor:pointer}' +
+      '.fn-area-op.sub{padding-left:22px;color:var(--ink-2)}.fn-area-op:hover{background:var(--surface-2)}.fn-area-op.on{background:var(--accent-soft,#e6efe9);font-weight:600}';
+    document.head.appendChild(st);
+  }
+  dlg.appendChild(h('div', { class: 'ib-dlgc', style: 'min-width:min(420px,86vw)' }, [
     h('h3', null, 'Área do movimento'),
     h('p', null, fnMovNome(m) + ' · ' + fnEur(m.valor, true)),
-    sel,
-    h('div', { class: 'ib-dlga' }, [
-      ctxConta ? h('button', { type: 'button', class: 'btn', onclick: function(){ gravar(null); } }, 'Usar a da conta') : null,
-      h('button', { type: 'button', class: 'btn', onclick: fechar }, 'Fechar'),
-      h('button', { type: 'button', class: 'btn primary', onclick: function(){ gravar(valorDe()); } }, 'Guardar')].filter(Boolean))]));
+    procura, lista,
+    h('div', { class: 'ib-dlga' }, [h('button', { type: 'button', class: 'btn', onclick: fechar }, 'Fechar')])]));
   dlg.addEventListener('cancel', function(){ setTimeout(fechar, 0); });
   dlg.addEventListener('click', function(e){ if (e.target === dlg) fechar(); });
   document.body.appendChild(dlg);
   dlg.showModal();
+  setTimeout(function(){ procura.focus(); }, 30);
 }
 
 function fnEscolherPessoa(ids, atuais, depois){
