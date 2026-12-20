@@ -132,6 +132,7 @@ var FN_CSS =
   '.fn-banner{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--accent);background:var(--accent-soft);border-radius:var(--radius);padding:10px 14px;margin-bottom:10px}' +
   '.fn-banner .g{flex:1;min-width:220px}' +
   '.fn-presa .fn-barra{gap:6px}' +
+  'td.fn-area-clic{cursor:pointer}td.fn-area-clic:hover{background:var(--surface-2);text-decoration:underline dotted}' +
   '.fn-catgrp{padding-top:14px;border-top:1px solid var(--line)}' +
   '.fn-catgrp small{display:block;font-weight:400}' +
   '.fn-ord button{all:unset;cursor:pointer;white-space:nowrap}' +

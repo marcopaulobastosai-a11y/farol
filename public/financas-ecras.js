@@ -827,7 +827,8 @@ function fnLinhaMov(m, aoMarcar){
       : h('td', { class: 'r ' + (m.valor > 0 ? 'fn-good' : '') }, [fnEur(m.valor, true), fnMinhaParte(m)]),
     h('td', { class: 'r fn-saldo' + (m.saldo_calculado ? ' calc' : ''), title: m.saldo == null || m.par_junto ? '' : m.saldo_calculado ? 'Saldo calculado a partir dos saldos conhecidos da conta' : 'Saldo do extrato' }, m.saldo == null || m.par_junto ? '—' : fnEur(m.saldo)),
     h('td', null, [cat]),
-    h('td', { class: 'fn-area' + (daConta ? ' da-conta' : ''), title: ctx ? fnCtxNome(ctx.id) + (daConta ? ' · da conta ' + (conta ? conta.nome : '') + ' (o movimento não tem área própria)' : '') : '' }, ctx ? ctx.name : h('span', { class: 'fn-muted' }, '—')),
+    h('td', { class: 'fn-area fn-area-clic' + (daConta ? ' da-conta' : ''), title: (ctx ? fnCtxNome(ctx.id) + (daConta ? ' · da conta ' + (conta ? conta.nome : '') + ' (o movimento não tem área própria)' : '') + ' · ' : '') + 'Mudar a área',
+      onclick: function(e){ e.stopPropagation(); fnEscolherArea(m, conta); } }, ctx ? ctx.name : h('span', { class: 'fn-muted' }, '—')),
     h('td', { class: 'fn-dequem', onclick: function(e){ e.stopPropagation(); fnEscolherPessoa([m.id], fnIdsPessoas(m)); } }, fnDeQuem(m)),
     h('td', null, lig)
   ]);
@@ -867,6 +868,34 @@ function fnEscolhaPessoas(atuais, aoMudar){
 }
 /* A mesma janela da catalogacao dos documentos, agora com varias pessoas:
    carrega-se em quem for e grava-se (num movimento ou em varios). */
+/* Mudar só a área de um movimento, sem abrir o detalhe todo (20 dez 2026),
+   como já se faz com a pessoa. «Usar a da conta» tira a área própria. */
+function fnEscolherArea(m, conta){
+  if (typeof ibEstilo === 'function') ibEstilo();
+  var dlg = h('dialog', { class: 'ib-dlg' });
+  var fechar = function(){ try { dlg.close(); } catch (e) {} if (dlg.parentNode) dlg.parentNode.removeChild(dlg); };
+  var ctxConta = conta && conta.context_id ? fnCtx(conta.context_id) : null;
+  var sel = fnSelAreas(m.context_id, ctxConta ? '— a da conta: ' + ctxConta.name + ' —' : '— sem área —');
+  var gravar = function(v){
+    fnApi('/api/financas/movimentos/' + m.id, 'PATCH', { context_id: v ? Number(v) : null }).then(function(){
+      fechar(); fnMovAtualizar(m.id);
+    }, fnErro);
+  };
+  var valorDe = function(){ var x = sel.querySelector ? (sel.tagName === 'SELECT' ? sel : sel.querySelector('select')) : sel; return x ? x.value : ''; };
+  dlg.appendChild(h('div', { class: 'ib-dlgc' }, [
+    h('h3', null, 'Área do movimento'),
+    h('p', null, fnMovNome(m) + ' · ' + fnEur(m.valor, true)),
+    sel,
+    h('div', { class: 'ib-dlga' }, [
+      ctxConta ? h('button', { type: 'button', class: 'btn', onclick: function(){ gravar(null); } }, 'Usar a da conta') : null,
+      h('button', { type: 'button', class: 'btn', onclick: fechar }, 'Fechar'),
+      h('button', { type: 'button', class: 'btn primary', onclick: function(){ gravar(valorDe()); } }, 'Guardar')].filter(Boolean))]));
+  dlg.addEventListener('cancel', function(){ setTimeout(fechar, 0); });
+  dlg.addEventListener('click', function(e){ if (e.target === dlg) fechar(); });
+  document.body.appendChild(dlg);
+  dlg.showModal();
+}
+
 function fnEscolherPessoa(ids, atuais, depois){
   if (typeof ibEstilo === 'function') ibEstilo();
   var dlg = h('dialog', { class: 'ib-dlg' });
