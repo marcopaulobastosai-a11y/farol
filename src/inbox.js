@@ -139,6 +139,30 @@ function dataPt(v) {
   const d = soData(v);
   return d ? d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4) : null;
 }
+/* Como se paga, separado em partes (20 dez 2026, pedido do Marco: nos
+   pagamentos a descricao tem SEMPRE a entidade, a referencia e o montante).
+   O payment_ref vem como o papel o traz: «Entidade 21712 Referencia 123 456
+   789», so a referencia de 15 digitos dos Pagamentos ao Estado, ou um IBAN. */
+function partesDoPagamento(ref, quem) {
+  const txt = String(ref || '').trim();
+  if (!txt) return {};
+  const iban = (/\b([A-Z]{2}\d{2}(?:\s?[A-Z0-9]{1,4}){4,9})\b/.exec(txt.toUpperCase()) || [])[1];
+  if (iban && /^PT|^[A-Z]{2}\d{2}/.test(iban) && !/refer/i.test(txt)) return { iban: iban.replace(/\s+/g, ' ').trim() };
+  const ent = (/\bent(?:idade|\.)?\D{0,6}(\d{5})\b/i.exec(txt) || [])[1] || null;
+  let refm = (/\bref(?:er[e\u00ea]ncia|\.)?\D{0,6}(\d[\d .]{7,}\d)/i.exec(txt) || [])[1] || null;
+  if (!refm) {
+    const so = txt.replace(/\bent(?:idade|\.)?\D{0,6}\d{5}\b/i, '');
+    refm = (/(\d[\d .]{7,}\d)/.exec(so) || [])[1] || null;
+  }
+  refm = refm ? refm.replace(/\s+/g, ' ').trim() : null;
+  const digitos = refm ? refm.replace(/\D/g, '') : '';
+  let entidade = ent;
+  /* AT e Seguranca Social: referencia de 15 digitos, paga-se em «Pagamentos
+     ao Estado», sem numero de entidade. */
+  if (!entidade && digitos.length === 15 && /tribut|finan|AT\b|estado|seguran/i.test(String(quem || '') + ' ' + txt)) entidade = 'Pagamentos ao Estado';
+  return { entidade, referencia: refm };
+}
+
 function notasCompletas(d, tipo) {
   const base = String(d.notes || '').trim();
   const tem = (x) => x && semAcentos(base).indexOf(semAcentos(String(x))) >= 0;
@@ -146,16 +170,26 @@ function notasCompletas(d, tipo) {
   const quem = d.payee || d.merchant || d.entity || null;
   const ref = d.payment_ref || null;
   const prazo = dataPt(d.due_on);
-  const linhas = [];
-  let prazoDito = false;
-  if (!base && tipo === 'pagamento') {
-    linhas.push('O que fazer: pagar' + (prazo ? ' at\u00e9 ' + prazo : '') + '.');
-    prazoDito = Boolean(prazo);
+  if (tipo === 'pagamento') {
+    /* O bloco de pagamento vem sempre primeiro e inteiro, mesmo que o texto
+       do papel ja fale nisto: e o que se copia para o homebanking. */
+    const pp = partesDoPagamento(ref, quem);
+    const bloco = ['Pagamento:'];
+    if (pp.iban) bloco.push('- IBAN: ' + pp.iban);
+    else {
+      bloco.push('- Entidade: ' + (pp.entidade || '\u2014 (n\u00e3o vem no papel)'));
+      bloco.push('- Refer\u00eancia: ' + (pp.referencia || ref || '\u2014 (n\u00e3o vem no papel)'));
+    }
+    bloco.push('- Montante: ' + (quanto || '\u2014'));
+    if (prazo) bloco.push('- Prazo: ' + prazo);
+    if (quem) bloco.push('- A quem: ' + quem);
+    return [bloco.join('\n'), base].filter(Boolean).join('\n\n').trim() || null;
   }
+  const linhas = [];
   if (quem && !tem(quem)) linhas.push('Entidade: ' + quem);
   if (ref && !tem(ref)) linhas.push('Refer\u00eancia: ' + ref);
   if (quanto && !tem(quanto) && !tem(String(d.amount))) linhas.push('Montante: ' + quanto);
-  if (prazo && !prazoDito && !tem(prazo) && !tem(soData(d.due_on))) linhas.push('Prazo: ' + prazo);
+  if (prazo && !tem(prazo) && !tem(soData(d.due_on))) linhas.push('Prazo: ' + prazo);
   const tudo = [base].concat(linhas).filter(Boolean).join('\n').trim();
   return tudo || null;
 }
