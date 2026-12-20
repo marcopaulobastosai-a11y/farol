@@ -141,7 +141,13 @@ function hoMovimentos(l) {
           h('span', { class: 'ds' }, [m.titulo || m.descricao || 'Movimento', h('small', null, [m.conta || m.conta_nome || '', m.entidade ? ' · ' + m.entidade : ''].join(''))]),
           h('span', { class: 'vl' + (v > 0 ? ' in' : '') }, hoEur(v))
         ]);
-        li.addEventListener('click', function(){ if (typeof fnMovJanela === 'function') fnMovJanela(m); });
+        li.addEventListener('click', function(){
+          if (typeof fnMovJanela !== 'function') return;
+          /* Vindo do Hoje, as Financas podem ainda nao ter lido as contas e as
+             categorias: sem elas o detalhe sai sem conta e sem categoria. */
+          if (window.FN && !FN.base && typeof fnBase === 'function') fnBase().then(function(){ fnMovJanela(m); });
+          else fnMovJanela(m);
+        });
         ul.appendChild(li);
       });
       corpo.appendChild(ul);

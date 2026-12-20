@@ -1117,7 +1117,9 @@ function fnPainelMov(p, m, emJanela){
   p.appendChild(h('div', { class: 'fn-caixa', style: 'background:var(--surface-2)' }, [
     h('div', { class: 'fn-acoes', style: 'justify-content:space-between' }, [h('b', null, fnMovNome(m)), h('b', { class: 'fn-n ' + (m.valor > 0 ? 'fn-good' : '') }, fnEur(m.valor, true))]),
     fnMovOrig(m) ? h('small', { class: 'fn-orig' }, fnMovOrig(m)) : null,
-    h('small', { class: 'fn-muted' }, fnData(m.data) + ' · ' + (conta ? conta.nome : '') + (m.saldo != null ? ' · saldo ' + fnEur(m.saldo) : '') + (m.categoria_fonte ? ' · categoria: ' + ({ regra: 'regra', tu: 'escolhida por ti', 'tu-corrigiu': 'corrigida por ti', 'ia-aceite': 'sugestão aceite', par: 'transferência ligada' }[m.categoria_fonte] || m.categoria_fonte) : '')),
+    h('div', { class: 'fn-mov-conta', style: 'font-size:.8125rem;margin:2px 0' }, ['Conta: ', h('b', null, conta ? conta.nome : (m.conta || '—')),
+      conta && (conta.banco || conta.tipo) ? h('span', { class: 'fn-muted' }, ' · ' + [conta.banco, conta.tipo].filter(Boolean).join(' · ')) : null]),
+    h('small', { class: 'fn-muted' }, fnData(m.data) + (m.saldo != null ? ' · saldo ' + fnEur(m.saldo) : '') + (m.categoria_fonte ? ' · categoria: ' + ({ regra: 'regra', tu: 'escolhida por ti', 'tu-corrigiu': 'corrigida por ti', 'ia-aceite': 'sugestão aceite', par: 'transferência ligada' }[m.categoria_fonte] || m.categoria_fonte) : '')),
     m.nota ? h('small', null, 'Nota: ' + m.nota) : null]));
 
   var sc = fnSelCategorias(m.categoria_id || m.ia_categoria_id);
