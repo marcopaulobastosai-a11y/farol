@@ -88,6 +88,68 @@ function hoMesNome() {
   return new Date().toLocaleDateString('pt-PT', { month: 'long' });
 }
 
+/* Os movimentos que fizeram o gasto de uma linha do orcamento, numa janela
+   (20 dez 2026, pedido do Marco: clicar num orcamento estourado nao muda de
+   pagina - mostra o que o estourou). Do maior para o menor; cada um abre. */
+function hoMovimentos(l) {
+  if (!l || typeof fnJanela !== 'function' || typeof h !== 'function') { hoAbrir(); return; }
+  var d = HO.dados || {};
+  var r = hoRitmo(d);
+  var de = r.de, ate = r.ate;
+  var ids = l.ids || (l.categoria_id ? [l.categoria_id] : []);
+  var corpo = h('div', { class: 'ho-mv' }, [h('p', { class: 'fn-muted' }, 'A ler…')]);
+  var titulo = (l.nome || 'Orçamento') + (de ? ' · ' + hoDataCurta(de) + ' a ' + hoDataCurta(ate) : '');
+  fnJanela(titulo, [corpo], [{ txt: 'Ver orçamentos', fn: function(){ hoAbrir(); } }], { largo: true });
+  if (!document.getElementById('hoMvCss')) {
+    var st = document.createElement('style'); st.id = 'hoMvCss';
+    st.textContent = '.ho-mv{min-width:min(560px,86vw)}.ho-mv .ho-mv-res{display:flex;gap:16px;flex-wrap:wrap;margin:2px 0 12px;font-size:.8125rem}' +
+      '.ho-mv .ho-mv-res b{font-family:var(--mono)}.ho-mv .bad{color:var(--bad)}' +
+      '.ho-mv ul{list-style:none;margin:0;padding:0;max-height:55vh;overflow:auto;border-top:1px solid var(--line-soft)}' +
+      '.ho-mv li{display:grid;grid-template-columns:56px 1fr auto;gap:10px;align-items:baseline;padding:8px 4px;border-bottom:1px solid var(--line-soft);cursor:pointer;font-size:.8125rem}' +
+      '.ho-mv li:hover{background:var(--surface-2)}.ho-mv li .dt{font-family:var(--mono);color:var(--muted);font-size:.75rem}' +
+      '.ho-mv li .ds{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ho-mv li .ds small{display:block;color:var(--muted);font-size:.6875rem}' +
+      '.ho-mv li .vl{font-family:var(--mono);text-align:right}.ho-mv li .vl.in{color:var(--good)}' +
+      '.ho-mv .ho-mv-nota{font-size:.75rem;color:var(--muted);margin-top:10px}';
+    document.head.appendChild(st);
+  }
+  if (!ids.length) { corpo.innerHTML = ''; corpo.appendChild(h('p', { class: 'fn-muted' }, 'Esta linha não tem categoria.')); return; }
+  Promise.all(ids.map(function(id){
+    return fetch('/api/financas/movimentos?categoria=' + id + (de ? '&de=' + de + '&ate=' + ate : '') + '&ambito=pessoal&limite=1000', { credentials: 'same-origin' })
+      .then(function(x){ return x.json(); }).then(function(j){ return j.movimentos || []; });
+  })).then(function(listas){
+    var ms = [].concat.apply([], listas).filter(function(m){ return Number(m.valor) !== 0; });
+    ms.sort(function(a, b){ return Number(a.valor) - Number(b.valor); });
+    var gasto = Math.max(0, -ms.reduce(function(t, m){ return t + Number(m.valor); }, 0));
+    var mensal = Number(l.mensal) || 0, acum = l.acumula ? Number(l.acumulado) || 0 : 0;
+    var tem = mensal + acum;
+    corpo.innerHTML = '';
+    var res = h('div', { class: 'ho-mv-res' }, [
+      h('span', null, ['Gasto ', h('b', null, hoEur(Number(l.gasto) || gasto))]),
+      h('span', null, ['Orçamento do mês ', h('b', null, hoEur(mensal))]),
+      acum ? h('span', null, ['Acumulado ', h('b', { class: acum < 0 ? 'bad' : '' }, hoEur(acum))]) : null,
+      h('span', null, ['Disponível ', h('b', { class: tem < 0 ? 'bad' : '' }, hoEur(tem))]),
+      (Number(l.gasto) || gasto) > tem ? h('span', { class: 'bad' }, [h('b', null, hoEur((Number(l.gasto) || gasto) - tem)), ' acima']) : null
+    ].filter(Boolean));
+    corpo.appendChild(res);
+    if (!ms.length) corpo.appendChild(h('p', { class: 'fn-muted' }, 'Sem movimentos desta categoria neste período.'));
+    else {
+      var ul = h('ul');
+      ms.forEach(function(m){
+        var v = Number(m.valor);
+        var li = h('li', null, [
+          h('span', { class: 'dt' }, hoDataCurta(m.data)),
+          h('span', { class: 'ds' }, [m.titulo || m.descricao || 'Movimento', h('small', null, [m.conta || m.conta_nome || '', m.entidade ? ' · ' + m.entidade : ''].join(''))]),
+          h('span', { class: 'vl' + (v > 0 ? ' in' : '') }, hoEur(v))
+        ]);
+        li.addEventListener('click', function(){ if (typeof fnMovJanela === 'function') fnMovJanela(m); });
+        ul.appendChild(li);
+      });
+      corpo.appendChild(ul);
+    }
+    if (acum < 0) corpo.appendChild(h('p', { class: 'ho-mv-nota' }, 'O acumulado negativo é o que ficou acima do orçamento nos meses anteriores: esta categoria acumula, por isso o que passou ainda conta este mês.'));
+  }).catch(function(){ corpo.innerHTML = ''; corpo.appendChild(h('p', { class: 'fn-muted' }, 'Não foi possível ler os movimentos.')); });
+}
+
 /* Abre Financas > Orcamentos. */
 function hoAbrir() {
   try {
@@ -162,7 +224,7 @@ function hoLinha(x, tipo, r) {
       (proj > x.tem ? ' · a este ritmo, ' + hoEur(proj) : ''));
   } else nt = el('span', 'nt', 'Ainda sem movimento este mês');
   li.appendChild(nt);
-  li.addEventListener('click', hoAbrir);
+  li.addEventListener('click', function(){ hoMovimentos(x.l); });
   return li;
 }
 
@@ -234,7 +296,7 @@ function hoDesenhar() {
     favs = gfav.map(function (g) {
       var ls = (HO.dados.linhas || []).filter(function (l) { return l.grupo === g && l.natureza === 'despesa'; });
       if (!ls.length) return null;
-      return { nome: g + ' (toda)', grupo: g, natureza: 'despesa', acumula: true,
+      return { nome: g + ' (toda)', grupo: g, natureza: 'despesa', acumula: true, ids: ls.map(function (l) { return l.categoria_id; }).filter(Boolean),
         mensal: ls.reduce(function (s, l) { return s + Number(l.mensal); }, 0),
         acumulado: ls.reduce(function (s, l) { return s + (l.acumula ? Number(l.acumulado) : 0); }, 0),
         gasto: ls.reduce(function (s, l) { return s + Math.max(0, Number(l.gasto) || 0); }, 0) };
@@ -261,7 +323,7 @@ function hoDesenhar() {
       li.appendChild(el('span', 'nt' + (over ? ' bad' : ''), meta
         ? hoEur(gasto) + ' poupados de ' + hoEur(tem)
         : (over ? hoEur(-resta) + ' acima do orçamento' : 'Restam ' + hoEur(resta) + ' · ' + Math.round(pct) + '% gasto')));
-      li.addEventListener('click', hoAbrir);
+      li.addEventListener('click', function(){ hoMovimentos(l); });
       ful.appendChild(li);
     });
     fb.appendChild(ful);
