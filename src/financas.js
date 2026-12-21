@@ -78,6 +78,11 @@ async function preparar() {
        evento; so sai dos totais do mes, dos orcamentos e da analise. */
     await query('ALTER TABLE fin_movimentos ADD COLUMN IF NOT EXISTS fora_mes BOOLEAN NOT NULL DEFAULT FALSE');
     await query('ALTER TABLE events ADD COLUMN IF NOT EXISTS fora_mes BOOLEAN NOT NULL DEFAULT FALSE');
+    /* O mes a que um pagamento se refere (contas da casa pagas dois meses de
+       cada vez, a renda paga no mes seguinte): conta nesse mes, nao no dia
+       em que saiu do banco. Pode ir no movimento ou em cada parte dele. */
+    await query('ALTER TABLE fin_movimentos ADD COLUMN IF NOT EXISTS mes_ref TEXT');
+    await query('ALTER TABLE fin_mov_partes ADD COLUMN IF NOT EXISTS mes_ref TEXT');
     console.log('[farol] financas: tabelas prontas.');
     /* O dinheiro que uma pessoa manda nao e uma venda: as sugestoes do modelo
        para essas entradas saem (ficam para a sugestao de conta dividida). */
@@ -135,26 +140,37 @@ const REPRES_PES = (cartao) => (cartao ? ['registada', 'apresentada'] : ['adiant
 
 /* Os movimentos de uma janela, com o filtro de ambito e de area. */
 async function movimentosEntre(de, ate, f, B) {
+  /* Lê uns meses a mais de cada lado: um pagamento com mês de referência
+     pode ter saído do banco fora da janela e contar dentro dela. */
   const ms = await all(
-    `SELECT id, conta_id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor, categoria_id, context_id, expense_id, fora_mes,
+    `SELECT id, conta_id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor, categoria_id, context_id, expense_id, fora_mes, mes_ref,
             EXISTS (SELECT 1 FROM events e WHERE e.id = fin_movimentos.event_id AND e.fora_mes) AS ev_fora_mes,
             EXISTS (SELECT 1 FROM fin_cc_mov c WHERE c.movimento_id = fin_movimentos.id) AS cc_ligado
-       FROM fin_movimentos WHERE data BETWEEN $1 AND $2`, [de, ate]);
+       FROM fin_movimentos
+      WHERE (data BETWEEN $1 AND $2) OR (data BETWEEN $1::date - 100 AND $2::date + 100
+             AND (mes_ref IS NOT NULL OR EXISTS (SELECT 1 FROM fin_mov_partes pr WHERE pr.movimento_id = fin_movimentos.id AND pr.mes_ref IS NOT NULL)))`, [de, ate]);
   const pts = await all(
-    `SELECT p.movimento_id, p.valor, p.categoria_id, p.pessoa_id FROM fin_mov_partes p
-       JOIN fin_movimentos m ON m.id = p.movimento_id WHERE m.data BETWEEN $1 AND $2 ORDER BY p.id`, [de, ate]);
+    `SELECT p.movimento_id, p.valor, p.categoria_id, p.pessoa_id, p.mes_ref FROM fin_mov_partes p
+       JOIN fin_movimentos m ON m.id = p.movimento_id WHERE m.data BETWEEN $1::date - 100 AND $2::date + 100 ORDER BY p.id`, [de, ate]);
+  const dataRef = (ref, real) => (/^\d{4}-\d{2}$/.test(ref || '') ? ref + '-10' : real);
+  const dentro = (x) => x.data >= de && x.data <= ate;
   const partesDe = {};
   pts.forEach((p) => { (partesDe[p.movimento_id] = partesDe[p.movimento_id] || []).push(p); });
   const out = [];
   ms.filter((m) => passa(m, f, B)).forEach((m) => {
     m.valor = Number(m.valor);
     const ps = partesDe[m.id];
-    if (!ps) { out.push(m); return; }
-    /* Dividido: cada parte conta por si. */
-    ps.forEach((p) => out.push(Object.assign({}, m, {
-      valor: Number(p.valor), categoria_id: p.pessoa_id ? null : p.categoria_id,
-      _nat: p.pessoa_id ? 'partilha' : null, cc_ligado: false
-    })));
+    const real = m.data;
+    m.data = dataRef(m.mes_ref, real);
+    if (!ps) { if (dentro(m)) out.push(m); return; }
+    /* Dividido: cada parte conta por si (e no seu mês, se tiver um). */
+    ps.forEach((p) => {
+      const x = Object.assign({}, m, {
+        valor: Number(p.valor), categoria_id: p.pessoa_id ? null : p.categoria_id,
+        _nat: p.pessoa_id ? 'partilha' : null, cc_ligado: false, data: dataRef(p.mes_ref, m.data)
+      });
+      if (dentro(x)) out.push(x);
+    });
   });
   return out;
 }
@@ -930,7 +946,7 @@ async function detalharMovimentos(ids, B, sug) {
     `SELECT m.id, m.conta_id, to_char(m.data,'YYYY-MM-DD') AS data, m.descricao, m.titulo, m.entidade, m.valor, m.saldo, m.categoria_id, m.categoria_fonte,
             m.repres_empresa_id, m.repres_estado, rep.nome AS repres_empresa, (ct.empresa_id IS NOT NULL AND ct.empresa_id = m.repres_empresa_id) AS repres_cartao,
             m.context_id, m.person_id, m.expense_id, m.ia_categoria_id, m.ia_confianca, m.ia_fonte, m.nota, m.origem,
-            m.project_id, pj.name AS projeto, m.event_id, ev.title AS evento, to_char(ev.day,'YYYY-MM-DD') AS evento_dia, m.fora_mes, COALESCE(ev.fora_mes, FALSE) AS ev_fora_mes,
+            m.project_id, pj.name AS projeto, m.event_id, ev.title AS evento, to_char(ev.day,'YYYY-MM-DD') AS evento_dia, m.fora_mes, m.mes_ref, COALESCE(ev.fora_mes, FALSE) AS ev_fora_mes,
             m.par_id, pm.conta_id AS par_conta_id, to_char(pm.data,'YYYY-MM-DD') AS par_data, m.par_grupo,
             /* Os outros da mesma transferencia: com tres ou mais, e preciso
                mostra-los todos, nao so «o outro lado». */
@@ -1506,6 +1522,15 @@ function instalar(app) {
       res.json(r[0]);
     } catch (e) { falha(res, e, 'o evento'); }
   });
+  app.patch('/api/financas/partes/:id', async (req, res) => {
+    try {
+      const v = (req.body || {}).mes_ref || null;
+      if (v && !/^\d{4}-\d{2}$/.test(v)) throw erro(400, 'Mês inválido (AAAA-MM).');
+      const r = await all('UPDATE fin_mov_partes SET mes_ref = $1 WHERE id = $2 RETURNING id, mes_ref', [v, Number(req.params.id)]);
+      if (!r.length) throw erro(404, 'Parte não encontrada.');
+      res.json(r[0]);
+    } catch (e) { falha(res, e, 'a parte'); }
+  });
   app.get('/api/financas/eventos', async (req, res) => {
     try {
       const B = await base();
@@ -1838,6 +1863,7 @@ function instalar(app) {
       }
       ['context_id', 'nota', 'expense_id', 'data', 'descricao', 'titulo', 'entidade', 'project_id', 'event_id', 'para_conta_id', 'repres_empresa_id', 'repres_estado'].forEach((k) => { if (b[k] !== undefined) set(k, b[k] === '' ? null : b[k]); });
       if (b.fora_mes !== undefined) set('fora_mes', !!b.fora_mes);
+      if (b.mes_ref !== undefined) { if (b.mes_ref && !/^\d{4}-\d{2}$/.test(b.mes_ref)) throw erro(400, 'Mês inválido (AAAA-MM).'); set('mes_ref', b.mes_ref || null); }
       /* De quem: uma ou varias pessoas (person_id fica com a primeira). */
       if (b.person_ids !== undefined || b.person_id !== undefined) {
         const ps = b.person_ids !== undefined ? [...new Set((b.person_ids || []).map(Number).filter(Boolean))] : (b.person_id ? [Number(b.person_id)] : []);

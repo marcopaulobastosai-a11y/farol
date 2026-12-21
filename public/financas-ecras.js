@@ -1232,6 +1232,13 @@ function fnPainelMov(p, m, emJanela){
   p.appendChild(h('small', { class: 'fn-muted', style: 'display:block;margin:-2px 0 10px' }, m.ev_fora_mes
     ? 'Já fica fora do mês pelo evento «' + (m.evento || '') + '».'
     : 'Para gastos ou entradas pontuais (uma compra de casa, um casamento) que estragam a leitura do mês. Continua a ver-se aqui e nos eventos.'));
+  /* O mês a que se refere: grava logo. */
+  var mref = h('input', { type: 'month', class: 'fn-in', value: m.mes_ref || '', style: 'max-width:180px' });
+  mref.addEventListener('change', function(){
+    fnApi('/api/financas/movimentos/' + m.id, 'PATCH', { mes_ref: mref.value || null }).then(function(){ m.mes_ref = mref.value || null; FN.cache = {}; }, fnErro);
+  });
+  p.appendChild(h('div', { class: 'fn-campo' }, [h('span', null, 'Mês a que se refere'), h('div', { class: 'fn-acoes' }, [mref,
+    h('small', { class: 'fn-muted' }, 'Em branco conta no mês em que saiu do banco. Útil para contas pagas com atraso ou dois meses de uma vez.')])]));
   p.appendChild(h('div', { class: 'fn-campo' }, [h('span', null, 'De quem é (agregado) · uma ou mais pessoas'), spe]));
   p.appendChild(fnCampo('Nota', nota));
   /* A regra só aparece quando se pede. */
