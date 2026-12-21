@@ -1168,6 +1168,19 @@ function fnLoteApi(corpo, feito){
 
 /* O painel do movimento: categoria, área, conta corrente, e a reconciliação
    com as despesas do Farol. */
+/* Se o movimento entra ou não nas despesas e receitas do mês, e porquê. */
+function fnMovNoMes(m){
+  var c = m.categoria_id ? fnCat(m.categoria_id) : null;
+  var porque = m.fora_mes ? 'marcado «não conta no mês»'
+    : m.ev_fora_mes ? 'o evento «' + (m.evento || '') + '» está fora do mês'
+    : m.natureza === 'transferencia' ? 'a categoria' + (c ? ' «' + c.nome + '»' : '') + ' é de transferência'
+    : m.natureza === 'financiamento' ? 'a categoria' + (c ? ' «' + c.nome + '»' : '') + ' é de financiamento'
+    : m.natureza === 'acerto' ? 'é um acerto de conta corrente' : '';
+  var dentro = !porque;
+  return h('div', { style: 'margin-top:6px;font-size:.8125rem;display:flex;gap:6px;align-items:center;flex-wrap:wrap' }, [
+    h('span', { class: 'fn-pill ' + (dentro ? 'good' : 'tr') }, dentro ? '✓ Conta no mês' : '⊘ Não conta no mês'),
+    h('span', { class: 'fn-muted' }, dentro ? 'entra nas ' + (m.valor < 0 ? 'despesas' : 'receitas') + ', orçamentos e resumos mensais' : porque + ' — fica fora dos totais, orçamentos e resumos do mês')]);
+}
 function fnPainelMov(p, m, emJanela){
   var conta = fnConta(m.conta_id);
   if (!emJanela) p.appendChild(h('div', { class: 'fn-acoes', style: 'justify-content:space-between' }, [h('h3', { style: 'font-size:1.05rem' }, 'Movimento'), h('button', { type: 'button', class: 'btn small', onclick: function(){ FN.mov.aberto = null; fnRender('financas'); } }, 'Fechar')]));
@@ -1177,7 +1190,8 @@ function fnPainelMov(p, m, emJanela){
     h('div', { class: 'fn-mov-conta', style: 'font-size:.8125rem;margin:2px 0' }, ['Conta: ', h('b', null, conta ? conta.nome : (m.conta || '—')),
       conta && (conta.banco || conta.tipo) ? h('span', { class: 'fn-muted' }, ' · ' + [conta.banco, conta.tipo].filter(Boolean).join(' · ')) : null]),
     h('small', { class: 'fn-muted' }, fnData(m.data) + (m.saldo != null ? ' · saldo ' + fnEur(m.saldo) : '') + (m.categoria_fonte ? ' · categoria: ' + ({ regra: 'regra', tu: 'escolhida por ti', 'tu-corrigiu': 'corrigida por ti', 'ia-aceite': 'sugestão aceite', par: 'transferência ligada' }[m.categoria_fonte] || m.categoria_fonte) : '')),
-    m.nota ? h('small', null, 'Nota: ' + m.nota) : null]));
+    m.nota ? h('small', null, 'Nota: ' + m.nota) : null,
+    fnMovNoMes(m)]));
 
   var sc = fnSelCategorias(m.categoria_id || m.ia_categoria_id);
   /* Sem área própria, vale a da conta: diz-se qual é. */
