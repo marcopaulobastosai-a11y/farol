@@ -753,7 +753,7 @@ function fnCatNaLinha(m, conteudo){
 
 function fnLinhaMov(m, aoMarcar){
   var cat;
-  if (m.categoria_id) cat = h('span', { class: 'fn-pill' + (m.natureza === 'transferencia' || m.natureza === 'financiamento' || m.natureza === 'acerto' ? ' tr' : m.natureza === 'receita' ? ' good' : ''), title: fnCatNome(m.categoria_id) }, fnCatNome(m.categoria_id, true));
+  if (m.categoria_id) cat = h('span', { class: 'fn-pill' + (m.natureza === 'transferencia' || m.natureza === 'financiamento' || m.natureza === 'acerto' || m.natureza === 'fora' ? ' tr' : m.natureza === 'receita' ? ' good' : ''), title: fnCatNome(m.categoria_id) + (m.natureza === 'fora' ? ' · não conta no mês' : '') }, (m.natureza === 'fora' ? '⊘ ' : '') + fnCatNome(m.categoria_id, true));
   else if (m.ia_categoria_id) cat = h('div', { class: 'fn-acoes' }, [h('span', { class: 'fn-pill ai', title: 'Sugestão: ' + ({ historico: 'histórico', modelo: 'Gemini', transferencia: 'transferência entre contas' }[m.ia_fonte] || m.ia_fonte) },
       '✦ ' + fnCatNome(m.ia_categoria_id, true) + ' · ' + Math.round((m.ia_confianca || 0) * 100) + '%'),
     h('button', { type: 'button', class: 'btn small', onclick: function(e){ e.stopPropagation();
@@ -1209,6 +1209,15 @@ function fnPainelMov(p, m, emJanela){
     minhas.length > 1 ? h('small', { class: 'fn-muted' }, 'Repartido: ' + minhas.map(function(x){ return fnCatNome(x.categoria_id, true) + ' ' + fnEur(Math.abs(x.valor)); }).join(' · ')) : null,
     fnBtn(minhas.length > 1 ? 'Alterar as categorias…' : 'Repartir por categorias…', function(){ fnCategoriasJanela(m); }, 'small')]));
   p.appendChild(h('div', { class: 'fn-campos' }, [fnCampo('Projeto', spj), fnCampo('Evento', sev)]));
+  /* Fora do mês: grava logo, sem esperar pelo Guardar. */
+  var fora = h('input', { type: 'checkbox' }); fora.checked = !!m.fora_mes;
+  fora.addEventListener('change', function(){
+    fnApi('/api/financas/movimentos/' + m.id, 'PATCH', { fora_mes: fora.checked }).then(function(){ m.fora_mes = fora.checked; fnMovAtualizar(m.id); }, function(e){ fora.checked = !fora.checked; fnErro(e); });
+  });
+  p.appendChild(h('label', { class: 'fn-check', style: 'margin:0 0 4px' }, [fora, h('span', null, 'Não conta nas despesas e receitas do mês')]));
+  p.appendChild(h('small', { class: 'fn-muted', style: 'display:block;margin:-2px 0 10px' }, m.ev_fora_mes
+    ? 'Já fica fora do mês pelo evento «' + (m.evento || '') + '».'
+    : 'Para gastos ou entradas pontuais (uma compra de casa, um casamento) que estragam a leitura do mês. Continua a ver-se aqui e nos eventos.'));
   p.appendChild(h('div', { class: 'fn-campo' }, [h('span', null, 'De quem é (agregado) · uma ou mais pessoas'), spe]));
   p.appendChild(fnCampo('Nota', nota));
   /* A regra só aparece quando se pede. */
@@ -2271,9 +2280,15 @@ function fnEventosCard(corpo){
       tb.appendChild(h('tr', { class: 'clic', onclick: function(){ FN.mov.evento = String(e.id); FN.mov.eventoNome = e.title; FN.mov.periodo = 'tudo'; FN.mov.estado = ''; fnIr('movimentos'); } }, [
         h('td', null, [h('b', { style: 'font-weight:500' }, e.title), h('small', { class: 'fn-muted', style: 'display:block' }, fnData(e.day) + (e.ends_on ? ' a ' + fnData(e.ends_on) : '') + ' · ' + e.n + ' movimentos' + (top ? ' · ' + top : ''))]),
         h('td', { class: 'r fn-bad' }, e.despesas ? fnEur(-e.despesas) : '—'), h('td', { class: 'r fn-good' }, e.receitas ? fnEur(e.receitas) : '—'),
-        h('td', { class: 'r', style: 'font-weight:600' }, fnEur(e.saldo)), h('td', { class: 'r' }, [fnBtn('Ver movimentos', function(){}, 'small')])]));
+        h('td', { class: 'r', style: 'font-weight:600' }, fnEur(e.saldo)),
+        h('td', { class: 'c', onclick: function(ev){ ev.stopPropagation(); } }, [(function(){
+          var cb = h('input', { type: 'checkbox', title: 'Se marcado, os movimentos deste evento não entram nas despesas e receitas do mês' }); cb.checked = !!e.fora_mes;
+          cb.addEventListener('change', function(){ fnApi('/api/financas/eventos/' + e.id, 'PATCH', { fora_mes: cb.checked }).then(function(){ e.fora_mes = cb.checked; FN.cache = {}; }, function(x){ cb.checked = !cb.checked; fnErro(x); }); });
+          return h('label', { class: 'fn-check', style: 'justify-content:center;margin:0' }, [cb, h('span', { class: 'fn-muted', style: 'font-size:.75rem' }, 'fora do mês')]);
+        })()]),
+        h('td', { class: 'r' }, [fnBtn('Ver movimentos', function(){}, 'small')])]));
     });
-    card.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab' }, [h('thead', null, [h('tr', null, [h('th', null, 'Evento'), h('th', { class: 'r' }, 'Despesas'), h('th', { class: 'r' }, 'Receitas'), h('th', { class: 'r' }, 'Saldo'), h('th')])]), tb])]));
+    card.appendChild(h('div', { class: 'fn-scroll' }, [h('table', { class: 'fn-tab' }, [h('thead', null, [h('tr', null, [h('th', null, 'Evento'), h('th', { class: 'r' }, 'Despesas'), h('th', { class: 'r' }, 'Receitas'), h('th', { class: 'r' }, 'Saldo'), h('th', { title: 'Os movimentos do evento não entram nas despesas e receitas do mês' }, 'Mês'), h('th')])]), tb])]));
   }, function(e){ card.appendChild(h('p', { class: 'fn-nota' }, e.message)); });
 }
 function fn_financas_analise(corpo){

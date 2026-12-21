@@ -73,6 +73,11 @@ async function preparar() {
   try {
     await query(fs.readFileSync(path.join(__dirname, '..', 'db', 'financas.sql'), 'utf8'));
     await query('ALTER TABLE fin_movimentos ADD COLUMN IF NOT EXISTS categoria_em TIMESTAMPTZ');
+    /* «Nao conta nas despesas e receitas do mes»: num movimento ou num evento
+       inteiro (o casamento, a lua-de-mel). Continua a ver-se e a somar no
+       evento; so sai dos totais do mes, dos orcamentos e da analise. */
+    await query('ALTER TABLE fin_movimentos ADD COLUMN IF NOT EXISTS fora_mes BOOLEAN NOT NULL DEFAULT FALSE');
+    await query('ALTER TABLE events ADD COLUMN IF NOT EXISTS fora_mes BOOLEAN NOT NULL DEFAULT FALSE');
     console.log('[farol] financas: tabelas prontas.');
     /* O dinheiro que uma pessoa manda nao e uma venda: as sugestoes do modelo
        para essas entradas saem (ficam para a sugestao de conta dividida). */
@@ -116,6 +121,7 @@ async function base() {
    corrente nao contam nem como gasto nem como rendimento. */
 function natureza(m, B) {
   if (m._nat) return m._nat;
+  if (m.fora_mes || m.ev_fora_mes) return 'fora';
   if (m.cc_ligado) return 'acerto';
   const c = m.categoria_id ? B.catPor[m.categoria_id] : null;
   if (c) return c.natureza;
@@ -130,7 +136,8 @@ const REPRES_PES = (cartao) => (cartao ? ['registada', 'apresentada'] : ['adiant
 /* Os movimentos de uma janela, com o filtro de ambito e de area. */
 async function movimentosEntre(de, ate, f, B) {
   const ms = await all(
-    `SELECT id, conta_id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor, categoria_id, context_id, expense_id,
+    `SELECT id, conta_id, to_char(data,'YYYY-MM-DD') AS data, descricao, valor, categoria_id, context_id, expense_id, fora_mes,
+            EXISTS (SELECT 1 FROM events e WHERE e.id = fin_movimentos.event_id AND e.fora_mes) AS ev_fora_mes,
             EXISTS (SELECT 1 FROM fin_cc_mov c WHERE c.movimento_id = fin_movimentos.id) AS cc_ligado
        FROM fin_movimentos WHERE data BETWEEN $1 AND $2`, [de, ate]);
   const pts = await all(
@@ -923,7 +930,7 @@ async function detalharMovimentos(ids, B, sug) {
     `SELECT m.id, m.conta_id, to_char(m.data,'YYYY-MM-DD') AS data, m.descricao, m.titulo, m.entidade, m.valor, m.saldo, m.categoria_id, m.categoria_fonte,
             m.repres_empresa_id, m.repres_estado, rep.nome AS repres_empresa, (ct.empresa_id IS NOT NULL AND ct.empresa_id = m.repres_empresa_id) AS repres_cartao,
             m.context_id, m.person_id, m.expense_id, m.ia_categoria_id, m.ia_confianca, m.ia_fonte, m.nota, m.origem,
-            m.project_id, pj.name AS projeto, m.event_id, ev.title AS evento, to_char(ev.day,'YYYY-MM-DD') AS evento_dia,
+            m.project_id, pj.name AS projeto, m.event_id, ev.title AS evento, to_char(ev.day,'YYYY-MM-DD') AS evento_dia, m.fora_mes, COALESCE(ev.fora_mes, FALSE) AS ev_fora_mes,
             m.par_id, pm.conta_id AS par_conta_id, to_char(pm.data,'YYYY-MM-DD') AS par_data, m.par_grupo,
             /* Os outros da mesma transferencia: com tres ou mais, e preciso
                mostra-los todos, nao so «o outro lado». */
@@ -1490,10 +1497,19 @@ function instalar(app) {
   });
   /* Os eventos da Agenda marcados para juntar despesas e receitas, com o
      apanhado de cada um: o que se gastou, o que entrou, por categoria. */
+  app.patch('/api/financas/eventos/:id', async (req, res) => {
+    try {
+      const b = req.body || {};
+      if (b.fora_mes === undefined) throw erro(400, 'Nada para mudar.');
+      const r = await all('UPDATE events SET fora_mes = $1 WHERE id = $2 RETURNING id, fora_mes', [!!b.fora_mes, Number(req.params.id)]);
+      if (!r.length) throw erro(404, 'Evento não encontrado.');
+      res.json(r[0]);
+    } catch (e) { falha(res, e, 'o evento'); }
+  });
   app.get('/api/financas/eventos', async (req, res) => {
     try {
       const B = await base();
-      const evs = await all(`SELECT e.id, e.title, to_char(e.day,'YYYY-MM-DD') AS day, to_char(e.ends_on,'YYYY-MM-DD') AS ends_on, e.financas
+      const evs = await all(`SELECT e.id, e.title, to_char(e.day,'YYYY-MM-DD') AS day, to_char(e.ends_on,'YYYY-MM-DD') AS ends_on, e.financas, e.fora_mes
                                FROM events e WHERE e.origin = 'real' AND (e.financas OR EXISTS (SELECT 1 FROM fin_movimentos m WHERE m.event_id = e.id))
                               ORDER BY e.day DESC`);
       const ms = evs.length ? await all(`SELECT event_id, valor, categoria_id FROM fin_movimentos WHERE event_id = ANY($1::int[])`, [evs.map((e) => e.id)]) : [];
@@ -1508,7 +1524,7 @@ function instalar(app) {
           const k = c ? c.grupo + ' › ' + c.nome : 'Sem categoria';
           porCat[k] = (porCat[k] || 0) + v;
         });
-        return { id: e.id, title: e.title, day: e.day, ends_on: e.ends_on, financas: e.financas, n: meus.length,
+        return { id: e.id, title: e.title, day: e.day, ends_on: e.ends_on, financas: e.financas, fora_mes: e.fora_mes, n: meus.length,
           despesas: cent(despesas), receitas: cent(receitas), saldo: cent(receitas - despesas),
           categorias: Object.keys(porCat).map((k) => ({ nome: k, valor: cent(porCat[k]) })).sort((a, b) => a.valor - b.valor) };
       });
@@ -1821,6 +1837,7 @@ function instalar(app) {
         sets.push('categoria_em = now()');
       }
       ['context_id', 'nota', 'expense_id', 'data', 'descricao', 'titulo', 'entidade', 'project_id', 'event_id', 'para_conta_id', 'repres_empresa_id', 'repres_estado'].forEach((k) => { if (b[k] !== undefined) set(k, b[k] === '' ? null : b[k]); });
+      if (b.fora_mes !== undefined) set('fora_mes', !!b.fora_mes);
       /* De quem: uma ou varias pessoas (person_id fica com a primeira). */
       if (b.person_ids !== undefined || b.person_id !== undefined) {
         const ps = b.person_ids !== undefined ? [...new Set((b.person_ids || []).map(Number).filter(Boolean))] : (b.person_id ? [Number(b.person_id)] : []);
@@ -1875,6 +1892,7 @@ function instalar(app) {
       if (b.context_id !== undefined) { vals.push(b.context_id || null); sets.push('context_id = $' + vals.length); }
       if (b.project_id !== undefined) { vals.push(b.project_id || null); sets.push('project_id = $' + vals.length); }
       if (b.event_id !== undefined) { vals.push(b.event_id || null); sets.push('event_id = $' + vals.length); }
+      if (b.fora_mes !== undefined) { vals.push(!!b.fora_mes); sets.push('fora_mes = $' + vals.length); }
       if (b.person_ids !== undefined || b.person_id !== undefined) {
         const ps = b.person_ids !== undefined ? [...new Set((b.person_ids || []).map(Number).filter(Boolean))] : (b.person_id ? [Number(b.person_id)] : []);
         vals.push(ps.length ? ps : null); sets.push('person_ids = $' + vals.length);
