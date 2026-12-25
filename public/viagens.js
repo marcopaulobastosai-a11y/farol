@@ -76,8 +76,8 @@ var VG_CSS = [
   '.vg-t .m{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px;font-size:.8rem}',
   '.vg-t .m a{color:var(--accent-ink);font-weight:600;text-decoration:underline;text-underline-offset:2px;padding:4px 0}',
   '.vg-t .m span{color:var(--muted);padding:4px 0}',
-  '.vg-i.feito .vg-t b{text-decoration:line-through;text-decoration-thickness:1px}',
-  '.vg-i.feito .vg-t,.vg-i.feito .vg-h,.vg-i.feito .vg-foto{opacity:.55}',
+  '.vg:not(.passada) .vg-i.feito .vg-t b{text-decoration:line-through;text-decoration-thickness:1px}',
+  '.vg:not(.passada) .vg-i.feito .vg-t,.vg:not(.passada) .vg-i.feito .vg-h,.vg:not(.passada) .vg-i.feito .vg-foto{opacity:.55}',
   '.vg-dir{display:flex;gap:4px;align-items:flex-start}',
   '.vg-foto{margin:0;width:190px}',
   '.vg-foto img{display:block;width:190px;height:120px;object-fit:cover;border-radius:10px;background:var(--line-soft)}',
@@ -231,6 +231,7 @@ function vgRender(){
 }
 function vgDesenhar(card){
   clear(card);
+  card.classList.remove('passada');
   if (!VG.d){
     card.appendChild(el('p', 'mo-vazio', VG.erro || 'A ler as viagens…'));
     if (VG.erro) card.appendChild(vgBtn('Tentar outra vez', 'btn', function(){ VG.erro = null; vgCarregar(); vgRender(); }));
@@ -252,6 +253,8 @@ function vgDesenhar(card){
     card.appendChild(vz);
     return;
   }
+  /* Uma viagem que acabou e uma recordacao: o que se fez nao aparece riscado. */
+  card.classList.toggle('passada', v.fim < vgHoje());
   vgLerTempo(v);
   vgCapa(card, v);
   vgNumeros(card, v);
