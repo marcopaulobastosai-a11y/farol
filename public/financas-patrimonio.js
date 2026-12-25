@@ -207,6 +207,7 @@ function fnContaJanela(c){
   var inst = h('input', { class: 'fn-in', value: c ? (c.instituicao || '') : '', placeholder: 'Banco' });
   var area = fnSelAreas(c ? c.context_id : '');
   var pes = h('input', { type: 'checkbox', checked: c ? c.pessoal : true });
+  var men = h('input', { type: 'checkbox', checked: c ? !!c.das_meninas : false });
   var ativo = h('input', { type: 'checkbox', checked: c ? c.ativo : true });
   var saldo = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: 'opcional' });
   var em = h('input', { class: 'fn-in', type: 'date', value: fnHoje() });
@@ -227,7 +228,7 @@ function fnContaJanela(c){
   tipo.addEventListener('change', function(){ if (tipo.value === 'empresa') pes.checked = false; });
   var bts = [{ txt: c ? 'Guardar' : 'Criar', pri: true, fn: function(){
     if (!nome.value.trim()) { fnAviso('Falta o nome.'); return false; }
-    var corpo = { nome: nome.value.trim(), tipo: tipo.value, instituicao: inst.value, context_id: area.value ? Number(area.value) : null, pessoal: pes.checked, identificadores: idents.value.trim(), empresa_id: emp.value ? Number(emp.value) : null, iban: iban.value.replace(/\s+/g, ''), bic: bic.value.trim(), titulares: tits.value.trim() };
+    var corpo = { nome: nome.value.trim(), tipo: tipo.value, instituicao: inst.value, context_id: area.value ? Number(area.value) : null, pessoal: pes.checked, identificadores: idents.value.trim(), empresa_id: emp.value ? Number(emp.value) : null, iban: iban.value.replace(/\s+/g, ''), bic: bic.value.trim(), titulares: tits.value.trim(), das_meninas: men.checked };
     if (c) corpo.ativo = ativo.checked;
     var p = c ? fnApi('/api/financas/contas/' + c.id, 'PATCH', corpo).then(function(){ return c.id; }) : fnApi('/api/financas/contas', 'POST', corpo).then(function(r){ return r.id; });
     return p.then(function(id){
@@ -245,6 +246,7 @@ function fnContaJanela(c){
     fnCampo('IBAN', iban),
     h('div', { class: 'fn-campos' }, [fnCampo('BIC / SWIFT', bic), fnCampo('Titulares', tits)]),
     h('label', { class: 'fn-check' }, [pes, 'Conta pessoal (as das empresas ficam fora do património pessoal)']),
+    h('label', { class: 'fn-check' }, [men, 'Conta das meninas (pode sair ou ver-se sozinha nas Finanças)']),
     fnCampo('De quem é o dinheiro', emp),
     h('p', { class: 'fn-nota' }, 'Sendo de uma empresa (o cartão que ela te dá), as despesas de representação que lançares aqui ficam só registadas para apresentares — não há nada a receber, porque não saiu do teu bolso.'),
     c ? h('label', { class: 'fn-check' }, [ativo, 'Ativa']) : null,
