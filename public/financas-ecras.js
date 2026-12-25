@@ -234,6 +234,7 @@ function fn_financas_movimentos(corpo){
     FN.sugBtn = h('button', { type: 'button', class: 'btn fn-sugbtn', style: 'display:none', onclick: function(){ fnSugestoesJanela(); } });
     f.appendChild(FN.sugBtn);
     fnSugPintar();
+    f.appendChild(fnBtn('Reembolso CA', function(){ fnReembolsoCAJanela(); }));
     f.appendChild(fnBtn('Importar', function(){ fnImportar(); }));
     f.appendChild(fnBtn('+ Movimento', function(){ fnNovoMovimento(); }, 'primary'));
   };
@@ -1169,6 +1170,83 @@ function fnLoteApi(corpo, feito){
 
 /* O painel do movimento: categoria, área, conta corrente, e a reconciliação
    com as despesas do Farol. */
+/* Pedir ao CA o reembolso das despesas de representação pagas do bolso:
+   escolhem-se as despesas (podem ser de vários meses), o Farol preenche o
+   formulário do GAF, cria a tarefa com o formulário e as faturas e prepara
+   o email para o email profissional do Marco, que o reencaminha. */
+function fnReembolsoCAJanela(){
+  var corpo = h('div', null, [h('p', { class: 'fn-muted' }, 'A ler as despesas por apresentar…')]);
+  var tot = h('b', null, '0,00 €');
+  var ver = h('a', { class: 'btn small', target: '_blank', rel: 'noopener' }, 'Ver formulário');
+  var marcas = [];
+  var escolhidos = function(){ return marcas.filter(function(x){ return x.cb.checked; }).map(function(x){ return x.m; }); };
+  var atualizar = function(){
+    var es = escolhidos();
+    tot.textContent = fnEur(es.reduce(function(t, m){ return t + m.valor_ca; }, 0));
+    ver.href = es.length ? '/api/financas/reembolso-ca/formulario.pdf?ids=' + es.map(function(m){ return m.id; }).join(',') : '#';
+    ver.style.pointerEvents = es.length ? '' : 'none'; ver.style.opacity = es.length ? '' : '.5';
+  };
+  apiGestao('/api/financas/reembolso-ca?pendentes=1').then(function(d){
+    corpo.innerHTML = '';
+    var ms = d.movimentos || [];
+    corpo.appendChild(h('p', { class: 'fn-muted', style: 'margin:0 0 8px' }, 'Despesas de representação do Crédito Agrícola pagas do teu bolso e ainda não apresentadas. Escolhe as que vão neste pedido: podem ser de vários meses.'));
+    if (!ms.length) { corpo.appendChild(h('p', null, 'Não há despesas por apresentar.')); return; }
+    var lista = h('div', { style: 'display:flex;flex-direction:column;gap:4px;max-height:50vh;overflow:auto' });
+    ms.forEach(function(m){
+      var cb = h('input', { type: 'checkbox' }); cb.checked = true; cb.addEventListener('change', atualizar);
+      marcas.push({ cb: cb, m: m });
+      lista.appendChild(h('label', { class: 'fn-check', style: 'display:grid;grid-template-columns:auto 70px 1fr auto;gap:8px;align-items:center;margin:0' }, [cb,
+        h('span', { class: 'fn-muted' }, fnData(m.data)),
+        h('span', null, [m.nome, h('small', { class: 'fn-muted', style: 'display:block' }, m.tipo + ' · talão de ' + m.mes_talao.split('-').reverse().join('/') + ' · ' + (m.n_docs ? m.n_docs + ' fatura(s)' : '⚠ sem fatura anexada'))]),
+        h('b', null, fnEur(m.valor_ca))]));
+    });
+    corpo.appendChild(lista);
+    corpo.appendChild(h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-top:10px' }, [ver, h('span', null, ['Total: ', tot])]));
+    atualizar();
+  }, function(e){ corpo.innerHTML = ''; corpo.appendChild(h('p', null, (e && e.message) || 'Não foi possível ler as despesas.')); });
+  fnJanela('Pedir reembolso ao CA', corpo, [{ txt: 'Criar pedido e preparar email', pri: true, fn: function(){
+    var es = escolhidos();
+    if (!es.length) { fnErro(new Error('Escolhe pelo menos uma despesa.')); return false; }
+    return fnReembolsoCACriar(es).then(function(){ return true; }, function(e){ fnErro(e); return false; });
+  } }], { largo: true });
+}
+function fnReembolsoCACriar(es){
+  var ids = es.map(function(m){ return m.id; }).join(',');
+  var J = function(u, m, b){ return apiGestao(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); };
+  var d, tid, dest;
+  return Promise.all([apiGestao('/api/financas/reembolso-ca?ids=' + ids), apiGestao('/api/destinatarios')]).then(function(r){
+    d = r[0];
+    dest = ((r[1] && (r[1].destinatarios || r[1])) || []).filter(function(x){ return /reembolso/i.test(x.nome || ''); })[0];
+    var quando = d.mes_texto ? d.mes_texto + ' ' + d.ano : (d.mes ? String(d.mes).padStart(2, '0') + '/' + d.ano : '');
+    var notas = 'Pedido de reembolso ao CA Serviços (GAF), ' + fnEur(d.total) + ':\n' + d.movimentos.map(function(m){
+      return '- ' + fnData(m.data) + ' · ' + m.nome + ' · ' + m.tipo + ' · ' + fnEur(m.valor_ca); }).join('\n') +
+      '\n\nAssinar o formulário (Chave Móvel Digital), reencaminhar do email do CA e enviar os originais por correio interno.\n[movimentos:' + ids + ']';
+    return J('/api/gestao/tarefas', 'POST', { title: 'Reembolso de Despesas CA ' + quando, due_on: new Date().toISOString().slice(0, 10), context_id: 8, notes: notas });
+  }).then(function(){
+    return apiGestao('/api/gestao').then(function(g){
+      var t = (g.tasks || []).filter(function(x){ return /^Reembolso de Despesas CA/.test(x.title) && /\[movimentos:/.test(x.notes || '') && (x.notes || '').indexOf('[movimentos:' + ids + ']') >= 0; }).sort(function(a, b){ return b.id - a.id; })[0];
+      if (!t) throw new Error('A tarefa não ficou criada.');
+      tid = t.id;
+      return dest ? J('/api/gestao/tarefas/' + tid, 'PATCH', { destinatario_id: dest.id }) : null;
+    });
+  }).then(function(){
+    return fetch('/api/financas/reembolso-ca/formulario.pdf?ids=' + ids, { credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw new Error('O formulário não foi gerado.'); return r.blob(); });
+  }).then(function(b){
+    var fd = new FormData(); fd.append('ficheiro', new File([b], d.ficheiro || 'Reembolso de Despesas - 1158 Marco Bastos.pdf', { type: 'application/pdf' })); fd.append('papel', 'anexo');
+    return fetch('/api/tarefas/' + tid + '/anexo', { method: 'POST', body: fd, credentials: 'same-origin' });
+  }).then(function(){
+    return Promise.all((d.documentos || []).map(function(doc){ return J('/api/documentos/' + doc.id + '/relacionar', 'POST', { tipo: 'tarefa', item_id: tid, papel: 'fatura' }).catch(function(){}); }));
+  }).then(function(){
+    return J('/api/financas/movimentos/reembolsar', 'POST', { ids: es.map(function(m){ return m.id; }), empresa_id: d.empresa, estado: 'apresentado' });
+  }).then(function(){
+    FN.cache = {};
+    if (typeof toast === 'function') toast('Pedido criado: formulário e ' + (d.documentos || []).length + ' fatura(s) na tarefa.');
+    return apiGestao('/api/emails/tarefa/' + tid + '/preparar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(function(p){
+      if (typeof emJanelaEnvio === 'function' && p && p.destinatario) { if (typeof emEstilo === 'function') emEstilo(); emJanelaEnvio(tid, p, {}); }
+      else if (typeof tfAbrir === 'function') tfAbrir(tid);
+    }, function(){ if (typeof tfAbrir === 'function') tfAbrir(tid); });
+  });
+}
 /* Os papéis do movimento (talão, fatura, comprovativo): ver e anexar. */
 function fnMovDocumentos(m){
   var caixa = h('div', { class: 'fn-campo' }, [h('span', null, 'Documentos')]);

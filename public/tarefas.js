@@ -1327,8 +1327,12 @@ function tfRenderDetalhe(base){
   if (mExt) det.appendChild(tfDespesasDoExtrato(t, Number(mExt[1]), Number(mExt[2])));
   /* Reembolso de despesas do CA pagas do bolso (25 dez): as despesas do
      mês, o formulário do GAF preenchido e os talões, tudo daqui. */
+  /* Pedido de reembolso ao CA: as despesas escolhidas vêm na nota
+     ([movimentos:1,2]); as tarefas antigas, por mês, vêm do título. */
+  var idsReemb = /\[movimentos:([\d,]+)\]/.exec(t.notes || '');
   var mReemb = /Reembolso de Despesas CA\s+(\d{1,2})\/(\d{4})/i.exec(t.title || '');
-  if (mReemb) det.appendChild(tfReembolsoCA(t, Number(mReemb[1]), Number(mReemb[2])));
+  if (idsReemb) det.appendChild(tfReembolsoCA(t, 0, 0, idsReemb[1]));
+  else if (mReemb) det.appendChild(tfReembolsoCA(t, Number(mReemb[1]), Number(mReemb[2])));
 
   /* Um pagamento que junta faturas (o do senhorio): cada fatura com o seu
      valor, e o total e o que se transfere. O valor vem da fatura quando ela
@@ -2257,20 +2261,20 @@ tfRenderSide = function(){
 if (window.G && G.tasks && G.tasks.length) tfRender();
 
 /* As despesas do extrato do cartão da empresa, dentro da tarefa do envio. */
-function tfReembolsoCA(t, mes, ano){
+function tfReembolsoCA(t, mes, ano, ids){
   var sec = el('div', 'tf-sec');
   var lbl = el('div', 'tf-lbl', 'Despesas a reembolsar pelo CA');
   sec.appendChild(lbl);
   var caixa = el('div');
   caixa.appendChild(el('p', 'tf-ext-nota', 'A ler…'));
   sec.appendChild(caixa);
-  var qs = 'ano=' + ano + '&mes=' + mes;
+  var qs = ids ? 'ids=' + ids : 'ano=' + ano + '&mes=' + mes;
   var desenhar = function(){
     apiGestao('/api/financas/reembolso-ca?' + qs).then(function(d){
       clear(caixa);
       var ms = d.movimentos || [];
       lbl.textContent = 'Despesas a reembolsar pelo CA · ' + tfEuros(d.total || 0);
-      caixa.appendChild(el('p', 'tf-ext-nota', 'Pagas do teu bolso com talões de ' + String(mes).padStart(2, '0') + '/' + ano + ' e marcadas como despesa de representação do Crédito Agrícola. ' +
+      caixa.appendChild(el('p', 'tf-ext-nota', (ids ? 'As despesas escolhidas para este pedido (Finanças › Movimentos › «Reembolso CA»). ' : 'Pagas do teu bolso com talões de ' + String(mes).padStart(2, '0') + '/' + ano + ' e marcadas como despesa de representação do Crédito Agrícola. ') +
         (d.documentos || []).length + ' talão(ões) agarrado(s).'));
       if (!ms.length) { caixa.appendChild(el('p', 'tf-ext-nota', 'Sem despesas neste mês.')); return; }
       ms.forEach(function(m){
@@ -2290,7 +2294,7 @@ function tfReembolsoCA(t, mes, ano){
       prep.type = 'button'; prep.style.marginLeft = '6px';
       prep.addEventListener('click', function(){
         prep.disabled = true;
-        var nome = ano + '.' + String(mes).padStart(2, '0') + ' Reembolso de Despesas - 1158 Marco Bastos.pdf';
+        var nome = d.ficheiro || (ano + '.' + String(mes).padStart(2, '0') + ' Reembolso de Despesas - 1158 Marco Bastos.pdf');
         fetch('/api/financas/reembolso-ca/formulario.pdf?' + qs, { credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw new Error(); return r.blob(); })
           .then(function(b){ var fd = new FormData(); fd.append('ficheiro', new File([b], nome, { type: 'application/pdf' })); fd.append('papel', 'anexo');
             return fetch('/api/tarefas/' + t.id + '/anexo', { method: 'POST', body: fd, credentials: 'same-origin' }); })
