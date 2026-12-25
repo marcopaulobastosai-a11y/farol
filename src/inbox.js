@@ -772,6 +772,10 @@ const SQL_RELACOES = (col) => `COALESCE((
     SELECT 'despesa' AS tipo, x.id, x.description AS title, i.papel, FALSE AS done
       FROM item_documents i JOIN expenses x ON x.id = i.item_id
      WHERE i.tipo = 'despesa' AND i.document_id = ${col}
+    UNION ALL
+    SELECT 'movimento' AS tipo, mv.id, COALESCE(mv.titulo, mv.descricao) AS title, i.papel, FALSE AS done
+      FROM item_documents i JOIN fin_movimentos mv ON mv.id = i.item_id
+     WHERE i.tipo = 'movimento' AND i.document_id = ${col}
   ) r), '[]'::json)`;
 
 const relacoesDoDocumento = async (docId) => (await all(
@@ -2145,7 +2149,10 @@ function instalar(app) {
 
   const ITENS = {
     evento: { tabela: 'events', pessoa: 'NULL::int AS person_id', titulo: 'title' },
-    despesa: { tabela: 'expenses', pessoa: 'person_id', titulo: 'description AS title' }
+    despesa: { tabela: 'expenses', pessoa: 'person_id', titulo: 'description AS title' },
+    /* Um movimento do banco (um depósito, uma entrada): o talão ou a
+       fatura que o explica ficam agarrados a ele. */
+    movimento: { tabela: 'fin_movimentos', pessoa: 'person_id', titulo: 'COALESCE(titulo, descricao) AS title' }
   };
 
   const lerItem = async (tipo, id) => {
@@ -2158,6 +2165,30 @@ function instalar(app) {
   const papeisDoItem = async (tipo, id) => all(
     `SELECT document_id AS id, papel FROM item_documents
       WHERE tipo = $1 AND item_id = $2 ORDER BY document_id`, [tipo, id]);
+
+  /* Os papéis de um item, com o ficheiro para abrir. Num movimento juntam-se
+     também os da despesa ligada a ele. */
+  app.get('/api/anexos/:tipo/:id(\\d+)', async (req, res) => {
+    const tipo = String(req.params.tipo);
+    const id = Number(req.params.id);
+    if (!ITENS[tipo]) return res.status(400).json({ error: 'Tipo desconhecido.' });
+    try {
+      const pares = [[tipo, id]];
+      if (tipo === 'movimento') {
+        const m = (await all('SELECT expense_id FROM fin_movimentos WHERE id = $1', [id]))[0];
+        if (m && m.expense_id) pares.push(['despesa', m.expense_id]);
+      }
+      const out = [];
+      for (const [t, i] of pares) {
+        for (const r of await papeisDoItem(t, i)) {
+          if (out.some((x) => x.id === r.id)) continue;
+          const d = await linhaDocumento(r.id);
+          if (d) out.push(Object.assign({ papel: r.papel, de: t }, d));
+        }
+      }
+      res.json({ documentos: out });
+    } catch (err) { falhaDoc(res, err, 'GET anexos de ' + tipo); }
+  });
 
   app.post('/api/anexos/:tipo/:id(\\d+)/ficheiro', upload.single('ficheiro'), async (req, res) => {
     const tipo = String(req.params.tipo);
@@ -2247,7 +2278,8 @@ function instalar(app) {
     tarefa:    { tabela: 'tasks',    onde: "tipo <> 'pagamento' AND origin = 'real'" },
     pagamento: { tabela: 'tasks',    onde: "tipo = 'pagamento' AND origin = 'real'" },
     evento:    { tabela: 'events',   onde: "origin = 'real'" },
-    despesa:   { tabela: 'expenses', onde: 'TRUE' }
+    despesa:   { tabela: 'expenses', onde: 'TRUE' },
+    movimento: { tabela: 'fin_movimentos', onde: 'TRUE' }
   };
 
   const lerRelacao = (req) => {

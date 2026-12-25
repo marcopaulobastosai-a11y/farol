@@ -1168,6 +1168,35 @@ function fnLoteApi(corpo, feito){
 
 /* O painel do movimento: categoria, área, conta corrente, e a reconciliação
    com as despesas do Farol. */
+/* Os papéis do movimento (talão, fatura, comprovativo): ver e anexar. */
+function fnMovDocumentos(m){
+  var caixa = h('div', { class: 'fn-campo' }, [h('span', null, 'Documentos')]);
+  var lista = h('div', { style: 'display:flex;flex-direction:column;gap:4px;margin:2px 0 6px' });
+  var inp = h('input', { type: 'file', multiple: true, accept: 'image/*,application/pdf', style: 'display:none' });
+  var ler = function(){
+    lista.innerHTML = '';
+    apiGestao('/api/anexos/movimento/' + m.id).then(function(r){
+      var ds = r.documentos || [];
+      if (!ds.length) lista.appendChild(h('small', { class: 'fn-muted' }, 'Sem documentos.'));
+      ds.forEach(function(d){
+        var nome = d.name || ('documento ' + d.id);
+        lista.appendChild(d.inbox_id
+          ? h('a', { href: '/api/inbox/' + d.inbox_id + '/ficheiro', target: '_blank', rel: 'noopener', style: 'font-size:.8125rem' }, '📎 ' + nome + (d.de === 'despesa' ? ' (da despesa)' : ''))
+          : h('small', null, '📎 ' + nome + ' (sem ficheiro)'));
+      });
+    }, function(){ lista.appendChild(h('small', { class: 'fn-muted' }, 'Não foi possível ler os documentos.')); });
+  };
+  inp.addEventListener('change', function(){
+    var fs = Array.prototype.slice.call(inp.files || []); if (!fs.length) return;
+    Promise.all(fs.map(function(f){ var fd = new FormData(); fd.append('ficheiro', f); fd.append('papel', 'anexo');
+      return fetch('/api/anexos/movimento/' + m.id + '/ficheiro', { method: 'POST', body: fd, credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw new Error('Falhou o envio de ' + f.name); }); }))
+      .then(ler, fnErro).then(function(){ inp.value = ''; });
+  });
+  caixa.appendChild(lista);
+  caixa.appendChild(h('div', null, [inp, fnBtn('Anexar ficheiro…', function(){ inp.click(); }, 'small')]));
+  ler();
+  return caixa;
+}
 /* Se o movimento entra ou não nas despesas e receitas do mês, e porquê. */
 function fnMovNoMes(m){
   var c = m.categoria_id ? fnCat(m.categoria_id) : null;
@@ -1241,6 +1270,7 @@ function fnPainelMov(p, m, emJanela){
     h('small', { class: 'fn-muted' }, 'Em branco conta no mês em que saiu do banco. Útil para contas pagas com atraso ou dois meses de uma vez.')])]));
   p.appendChild(h('div', { class: 'fn-campo' }, [h('span', null, 'De quem é (agregado) · uma ou mais pessoas'), spe]));
   p.appendChild(fnCampo('Nota', nota));
+  p.appendChild(fnMovDocumentos(m));
   /* A regra só aparece quando se pede. */
   padrao.style.display = 'none';
   regra.addEventListener('change', function(){ padrao.style.display = regra.checked ? '' : 'none'; if (regra.checked) padrao.focus(); });
