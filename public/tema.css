@@ -323,6 +323,12 @@ html body.mn-on .rail .nav .btn.btn.primary:hover{color:var(--ambar-ink)}
 
   /* detalhe de uma tarefa: o fundo nao fica atras da barrinha do iPhone */
   body.mn-on .av-folha,body.mn-on .tf-det{padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box}
+  /* e o topo nao fica atras da barra de estado: a fila de cima (com o X de
+     fechar) fica colada ao topo do painel mesmo depois de deslizar (25 dez) */
+  body.mn-on .tf-det{padding-top:0 !important}
+  body.mn-on .tf-det .tf-top{position:sticky;top:0;z-index:6;background:var(--surface);padding-top:calc(12px + env(safe-area-inset-top,0px))}
+  body.mn-on .tf-det .tf-top .tf-fechar{min-width:40px;min-height:40px}
+  body.mn-on .av-folha-cx{padding-top:env(safe-area-inset-top,0px);box-sizing:border-box}
 
   /* Areas: os separadores deslizam; o + de baixo faz de «Captar aqui» */
   body.mn-on .mo-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}

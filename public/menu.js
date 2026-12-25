@@ -59,6 +59,7 @@ var MN_I = {
   mais: '<path d="M12 5v14M5 12h14"/>',
   recolher: '<path d="M15 6l-6 6 6 6"/>',
   hoje: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  inicio: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
   agenda: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   tarefas: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -382,13 +383,15 @@ function mnBarra(){
   var barra = el('nav');
   barra.id = 'mnBarra';
   barra.setAttribute('aria-label', 'Menu');
-  /* Hoje · Agenda · Tarefas · + · Financas · Areas · Pessoas, com icones,
-     tres de cada lado do + (pedido do Marco, 24 out).
+  /* Inicio · Hoje · Agenda · + · Tarefas · Financas · Areas (25 dez: o Marco
+     pediu um botao para a pagina principal; as Pessoas saem da barra e
+     continuam nas caras do Inicio e do Hoje e no menu). Antes, 24 out:
+     Hoje · Agenda · Tarefas · + · Financas · Areas · Pessoas.
      «Areas» abre a pagina das areas (mapa.js), que tambem leva ao resto
      (Tarefas, Projetos, Documentos, Administracao).
      A barra fica por baixo de tudo o que abre por cima (detalhe de uma
      tarefa, janelas): z-index 38, abaixo dos 40+ das folhas e janelas. */
-  [['hoje', 'Hoje'], ['agenda', 'Agenda'], ['tarefas', 'Tarefas'], ['+', 'Captar'], ['financas', 'Finanças'], ['mapa', 'Áreas'], ['gente', 'Pessoas']].forEach(function(i){
+  [['inicio', 'Início'], ['hoje', 'Hoje'], ['agenda', 'Agenda'], ['+', 'Captar'], ['tarefas', 'Tarefas'], ['financas', 'Finanças'], ['mapa', 'Áreas']].forEach(function(i){
     var b = el('button');
     b.type = 'button';
     b.dataset.mn = i[0];
