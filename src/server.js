@@ -947,6 +947,8 @@ require('./emergencia').instalar(app, { tarefas });
 require('./presentes').instalar(app, { tarefas });
 /* Curiosidades: Transversal > Curiosidades (12 dez 2026), links e sitios para ver mais tarde. */
 require('./curiosidades').instalar(app);
+/* Viagens: Viagens e lazer > Viagens (25 dez 2026), roteiro, reservas, despesas e listas. */
+require('./viagens').instalar(app);
 
 // Entrada do OneDrive: o rasto da rotina que esvazia a pasta 00_Entrada.
 require('./onedrive').instalar(app, { tarefas });

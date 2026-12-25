@@ -47,6 +47,7 @@ DATABASE_URL=postgres://... npm start       # http://localhost:3000
 | `GET`/`POST`/`PATCH`/`DELETE` | `/api/tarefas`, `/api/pessoas`, `/api/documentos`, `/api/despesas`, `/api/inbox`, `/api/contextos`, `/api/acessos` | os módulos, cada um no seu ficheiro em `src/` |
 | `GET`/`POST`/`PATCH`/`PUT`/`DELETE` | `/api/presentes` | presentes (Transversal › Presentes): ocasiões, pessoas, presentes, orçamentos, tarefa de embrulhar — `src/presentes.js` |
 | `GET`/`POST`/`PATCH`/`PUT` | `/api/emergencia` | stock de emergência (Casa › Emergência): artigos, compras e plano — `src/emergencia.js` |
+| `GET`/`POST`/`PATCH`/`PUT`/`DELETE` | `/api/viagens` | viagens (Viagens e lazer › Viagens): roteiro com fotografias, reservas, despesas, listas e contactos — `src/viagens.js` |
 
 ## Estrutura
 
