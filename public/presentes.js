@@ -154,12 +154,26 @@ var PR_CSS = [
   '.pr-fi-h{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:8px 0 2px}',
   '#view-presentes .pr-escolha{display:flex;flex-wrap:wrap;gap:6px}',
   '#view-presentes .pr-escolha .pr-vazia{flex:1 1 auto}',
-  '#view-presentes .pr-nao{font:inherit;font-size:.82rem;font-weight:700;color:var(--muted);background:var(--line-soft);border:0;border-radius:10px;padding:10px 12px;cursor:pointer}',
-  '#view-presentes .pr-fora{grid-column:1/-1;border:1px dashed var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px}',
-  '#view-presentes .pr-fora h4{margin:0;font-size:.8rem;color:var(--muted);font-weight:700}',
-  '#view-presentes .pr-fora .lst{display:flex;flex-wrap:wrap;gap:6px}',
-  '#view-presentes .pr-fora .lst button{font:inherit;font-size:.8rem;min-height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);cursor:pointer;text-decoration:line-through}',
-  '#view-presentes .pr-fora .lst button:hover{text-decoration:none;color:var(--ink)}',
+  '#view-presentes .pr-int .cab{display:flex;align-items:center;gap:8px;margin:0 0 6px}',
+  '#view-presentes .pr-int .cab h3{margin:0;flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '#view-presentes .pr-int .cab h3 span{color:var(--muted);font-weight:600;margin-left:4px}',
+  '#view-presentes .pr-int .cab .pr-link{white-space:nowrap;padding:4px}',
+  '#view-presentes .pr-int .lst{display:flex;flex-direction:column;max-height:460px;overflow:auto;margin:0 -4px}',
+  '#view-presentes .pr-int .r{display:flex;align-items:center;gap:4px;padding:3px 4px;border-radius:8px}',
+  '#view-presentes .pr-int .r:hover{background:var(--line-soft)}',
+  '#view-presentes .pr-int .r .nm{font:inherit;font-size:.84rem;font-weight:600;color:var(--ink);background:none;border:0;padding:4px 0;cursor:pointer;text-align:left;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+  '#view-presentes .pr-int .r small{font-size:.7rem;color:var(--muted);white-space:nowrap}',
+  '#view-presentes .pr-int .r small.falta{color:#7A4A00;font-weight:700}',
+  '#view-presentes .pr-int .r small.ok{color:#2E7D6B;font-weight:700}',
+  '#view-presentes .pr-int .ic{font:inherit;font-size:.85rem;line-height:1;width:28px;height:28px;flex:0 0 28px;border:0;border-radius:8px;background:none;color:var(--muted);cursor:pointer}',
+  '#view-presentes .pr-int .ic:hover{background:var(--surface);color:var(--ink)}',
+  '#view-presentes .pr-int .ic.x:hover{color:#9B1C1C}',
+  '#view-presentes .pr-int details{margin-top:8px;font-size:.78rem;color:var(--muted)}',
+  '#view-presentes .pr-int details summary{cursor:pointer;font-weight:700}',
+  '#view-presentes .pr-int details .fx{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}',
+  '#view-presentes .pr-int details .fx button{font:inherit;font-size:.76rem;min-height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted);cursor:pointer}',
+  '#view-presentes .pr-int details .fx button:hover{color:var(--ink)}',
+  '#view-presentes .pr-vazio{grid-column:1/-1;background:var(--surface);border:1px dashed var(--line);border-radius:12px;padding:18px;color:var(--muted);font-size:.88rem}',
   '.pr-dlg .pr-quem{display:flex;flex-direction:column;gap:2px;max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:6px 10px}',
   '.pr-dlg .pr-quem h5{margin:8px 0 2px;font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}',
   '.pr-dlg .pr-quem label{flex-direction:row;align-items:center;gap:8px;font-weight:500}',
@@ -427,8 +441,6 @@ function prFiltros(sec){
     if (c){ clear(c); prCartoes(c); }
   });
   f.appendChild(q);
-  f.appendChild(prBtn('Quem recebe / acrescentar', 'pr-link', function(){ prDlgQuem(); }));
-  f.appendChild(prBtn('+ Pessoa', 'pr-link', function(){ prDlgDest(null); }));
   sec.appendChild(f);
 }
 
@@ -438,15 +450,13 @@ function prCartoes(box){
   var faixa = PR.estado ? PR_FAIXA.find(function(x){ return x[0] === PR.estado; })[1] : null;
   var q = String(PR.q || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   var norm = function(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
-  var n = 0, fora = [];
+  var n = 0;
   d.destinatarios.forEach(function(dest, i){
-    if (!dest.ativo) return;
     if (PR.grupo !== 'Todos' && (dest.grupo || 'Sem grupo') !== PR.grupo) return;
-    if (prFora(dest.id)){
-      if (!faixa && (!q || norm(dest.nome).indexOf(q) >= 0)) fora.push(dest);
-      return;
-    }
     var todos = lista.filter(function(p){ return p.destinatario_id === dest.id; });
+    /* Os cartoes sao so para quem ja tem presente ou ideia nesta ocasiao;
+       a intencao de oferecer vive na lista pequena ao lado. */
+    if (!todos.length) return;
     var deles = faixa ? todos.filter(function(p){ return faixa.indexOf(p.estado) >= 0; }) : todos;
     if (faixa && !deles.length) return;
     if (q && norm(dest.nome).indexOf(q) < 0){
@@ -474,12 +484,6 @@ function prCartoes(box){
     }
     h.appendChild(tt);
     c.appendChild(h);
-    if (!todos.length){
-      var esc = el('div', 'pr-escolha');
-      esc.appendChild(prBtn('Ainda sem presente — + ideia para ' + dest.nome, 'pr-vazia', function(){ prDlgPresente(null, { destinatario_id: dest.id }); }));
-      esc.appendChild(prBtn('Não oferecer', 'pr-nao', function(){ prPorFora(dest.id, true); }));
-      c.appendChild(esc);
-    }
     deles.forEach(function(p){
       var l = el('button', 'pr-l'); l.type = 'button';
       l.appendChild(prChip(p.estado));
@@ -490,30 +494,83 @@ function prCartoes(box){
       l.addEventListener('click', function(){ prDlgPresente(p); });
       c.appendChild(l);
     });
-    if (todos.length) c.appendChild(prBtn('+ ideia', 'pr-mais', function(){ prDlgPresente(null, { destinatario_id: dest.id }); }));
+    c.appendChild(prBtn('+ ideia', 'pr-mais', function(){ prDlgPresente(null, { destinatario_id: dest.id }); }));
     var desejos = d.presentes.filter(function(p){ return p.ocasiao_id === null && p.destinatario_id === dest.id; }).length;
     if (desejos) c.appendChild(el('div', 'pr-desejos', desejos + ' na lista de desejos'));
     box.appendChild(c);
   });
-  if (!n && !fora.length) box.appendChild(el('p', 'muted', d.destinatarios.length ? 'Nada com estes filtros.' : 'Ainda não há pessoas. «+ Pessoa» ou «+ Presente» para começar.'));
-  if (fora.length){
-    var fx = el('div', 'pr-fora');
-    fx.appendChild(el('h4', null, 'Não recebem presente em ' + d.ocasiao.nome + ' · ' + fora.length + ' — toque para voltar a oferecer'));
-    var lst = el('div', 'lst');
-    fora.forEach(function(dest){
-      var b = prBtn(dest.nome, null, function(){ prPorFora(dest.id, false); });
-      b.title = 'Voltar a oferecer a ' + dest.nome;
-      lst.appendChild(b);
-    });
-    fx.appendChild(lst);
-    box.appendChild(fx);
+  if (!n){
+    var v = el('div', 'pr-vazio');
+    v.textContent = (PR.q || PR.estado || PR.grupo !== 'Todos') ? 'Nada com estes filtros.' :
+      'Ainda não há presentes nem ideias em ' + d.ocasiao.nome + '. Na lista «A quem quero oferecer», o + junta uma ideia a cada pessoa.';
+    box.appendChild(v);
   }
+}
+
+/* A intencao de oferecer: lista pequena, a quem se quer dar presente nesta
+   ocasiao. Acrescentar, editar a pessoa, juntar ideia, retirar. */
+function prIntencao(lado){
+  var d = PR.d, oc = d.ocasiao;
+  var lista = prDaOc();
+  var norm = function(s){ return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); };
+  var q = norm(PR.q);
+  var noGrupo = function(x){ return PR.grupo === 'Todos' || (x.grupo || 'Sem grupo') === PR.grupo; };
+  var nDe = function(id){ return lista.filter(function(p){ return p.destinatario_id === id; }).length; };
+  var quer = d.destinatarios.filter(function(x){ return x.ativo && !prFora(x.id); });
+  var vis = quer.filter(function(x){ return noGrupo(x) && (!q || norm(x.nome).indexOf(q) >= 0); })
+    .sort(function(a, b){ return (nDe(a.id) ? 1 : 0) - (nDe(b.id) ? 1 : 0) || a.nome.localeCompare(b.nome, 'pt'); });
+  var box = el('div', 'pr-box pr-int');
+  var cab = el('div', 'cab');
+  var falta = quer.filter(function(x){ return !nDe(x.id); }).length;
+  var h3 = el('h3', null, 'A quem quero oferecer'); h3.appendChild(el('span', null, String(quer.length)));
+  cab.appendChild(h3);
+  cab.appendChild(prBtn('+ Pessoa', 'pr-link', function(){ prDlgQuem(); }));
+  box.appendChild(cab);
+  box.appendChild(el('p', null, falta ? falta + ' ainda sem presente nem ideia.' : (quer.length ? 'Todos já têm presente ou ideia.' : 'Ninguém na lista. «+ Acrescentar» para começar.')));
+  var lst = el('div', 'lst');
+  vis.forEach(function(dest){
+    var r = el('div', 'r');
+    var nm = prBtn(dest.nome, 'nm', function(){ prDlgDest(dest); });
+    nm.title = 'Editar ' + dest.nome;
+    r.appendChild(nm);
+    var n = nDe(dest.id);
+    r.appendChild(el('small', n ? 'ok' : 'falta', n ? n + (n === 1 ? ' presente' : ' presentes') : 'sem presente'));
+    var mais = prBtn('+', 'ic', function(){ prDlgPresente(null, { destinatario_id: dest.id }); });
+    mais.title = 'Nova ideia para ' + dest.nome; mais.setAttribute('aria-label', mais.title);
+    r.appendChild(mais);
+    var ed = prBtn('✎', 'ic', function(){ prDlgDest(dest); });
+    ed.title = 'Editar ' + dest.nome; ed.setAttribute('aria-label', ed.title);
+    r.appendChild(ed);
+    var x = prBtn('×', 'ic x', function(){
+      if (n && !window.confirm(dest.nome + ' tem ' + n + (n === 1 ? ' presente' : ' presentes') + ' em ' + oc.nome + '. Retirar da lista na mesma? Os presentes ficam.')) return;
+      prPorFora(dest.id, true);
+    });
+    x.title = 'Retirar ' + dest.nome + ' de ' + oc.nome; x.setAttribute('aria-label', x.title);
+    r.appendChild(x);
+    lst.appendChild(r);
+  });
+  if (!vis.length && quer.length) lst.appendChild(el('p', 'muted', 'Ninguém com estes filtros.'));
+  box.appendChild(lst);
+  var fora = d.destinatarios.filter(function(x){ return x.ativo && prFora(x.id) && noGrupo(x); });
+  if (fora.length){
+    var det = el('details');
+    det.appendChild(el('summary', null, 'Não ofereço em ' + oc.nome + ' · ' + fora.length));
+    var fx = el('div', 'fx');
+    fora.forEach(function(dest){
+      var b = prBtn('↺ ' + dest.nome, null, function(){ prPorFora(dest.id, false); });
+      b.title = 'Voltar a pôr ' + dest.nome + ' na lista';
+      fx.appendChild(b);
+    });
+    det.appendChild(fx);
+    box.appendChild(det);
+  }
+  lado.appendChild(box);
 }
 
 /* Escolher de uma vez a quem se oferece nesta ocasiao. */
 function prDlgQuem(){
   var d = PR.d; if (!d || !d.ocasiao) return;
-  var j = prDialogo('Quem recebe presente · ' + d.ocasiao.nome);
+  var j = prDialogo('A quem quero oferecer · ' + d.ocasiao.nome);
   var f = j.f;
   f.appendChild(el('p', null, 'Marque a quem quer oferecer. Quem fica sem marca sai do «Sem presente» e do orçamento desta ocasião (nas outras continua).'));
   var caixas = [];
@@ -586,6 +643,7 @@ function prDlgQuem(){
 function prLado(lado){
   var d = PR.d, r = d.resumo;
   var lista = prDaOc();
+  prIntencao(lado);
   var ptd = el('div', 'pr-ptd');
   ptd.appendChild(el('h3', null, 'Precisa de ti'));
   var itens = 0;
@@ -600,7 +658,7 @@ function prLado(lado){
     ptd.appendChild(it);
   };
   var sp = r.sem_presente || [];
-  item(sp.length, 'Sem presente: ' + sp.slice(0, 6).join(', ') + (sp.length > 6 ? '…' : ''));
+  item(sp.length, 'Na lista «A quem quero oferecer» ainda sem presente nem ideia', function(){ var b = document.querySelector('#view-presentes .pr-int'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   item(r.sem_preco, 'Comprados sem preço — o total está abaixo do real', function(){ PR.estado = null; PR.q = ''; prRender(); });
   item(r.atrasados, 'Encomendas que já deviam ter chegado', function(){ PR.estado = 'enviado'; prRender(); });
   var envi = (r.por_estado.enviado || 0) - (r.atrasados || 0);
