@@ -911,6 +911,7 @@ require('./splitwise').instalar(app, {
 
 /* Financas e Patrimonio: contas, movimentos, orcamentos, contas correntes. */
 const financas = require('./financas');
+require('./reembolso-ca').instalar(app);
 financas.instalar(app);
 /* Open Banking (Enable Banking): o Farol le sozinho os movimentos do banco. */
 const banco = require('./banco');

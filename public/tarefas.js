@@ -1325,6 +1325,10 @@ function tfRenderDetalhe(base){
      («Por apresentar» / «Apresentada»), para as marcar daqui (18 dez). */
   var mExt = /Envio de Extratos Cart[ãa]o de Cr[ée]dito\s+(\d{1,2})\/(\d{4})/i.exec(t.title || '');
   if (mExt) det.appendChild(tfDespesasDoExtrato(t, Number(mExt[1]), Number(mExt[2])));
+  /* Reembolso de despesas do CA pagas do bolso (25 dez): as despesas do
+     mês, o formulário do GAF preenchido e os talões, tudo daqui. */
+  var mReemb = /Reembolso de Despesas CA\s+(\d{1,2})\/(\d{4})/i.exec(t.title || '');
+  if (mReemb) det.appendChild(tfReembolsoCA(t, Number(mReemb[1]), Number(mReemb[2])));
 
   /* Um pagamento que junta faturas (o do senhorio): cada fatura com o seu
      valor, e o total e o que se transfere. O valor vem da fatura quando ela
@@ -2253,6 +2257,64 @@ tfRenderSide = function(){
 if (window.G && G.tasks && G.tasks.length) tfRender();
 
 /* As despesas do extrato do cartão da empresa, dentro da tarefa do envio. */
+function tfReembolsoCA(t, mes, ano){
+  var sec = el('div', 'tf-sec');
+  var lbl = el('div', 'tf-lbl', 'Despesas a reembolsar pelo CA');
+  sec.appendChild(lbl);
+  var caixa = el('div');
+  caixa.appendChild(el('p', 'tf-ext-nota', 'A ler…'));
+  sec.appendChild(caixa);
+  var qs = 'ano=' + ano + '&mes=' + mes;
+  var desenhar = function(){
+    apiGestao('/api/financas/reembolso-ca?' + qs).then(function(d){
+      clear(caixa);
+      var ms = d.movimentos || [];
+      lbl.textContent = 'Despesas a reembolsar pelo CA · ' + tfEuros(d.total || 0);
+      caixa.appendChild(el('p', 'tf-ext-nota', 'Pagas do teu bolso com data em ' + String(mes).padStart(2, '0') + '/' + ano + ' e marcadas como despesa de representação do Crédito Agrícola. ' +
+        (d.documentos || []).length + ' talão(ões) agarrado(s).'));
+      if (!ms.length) { caixa.appendChild(el('p', 'tf-ext-nota', 'Sem despesas neste mês.')); return; }
+      ms.forEach(function(m){
+        var ok = m.estado === 'apresentado';
+        var l = el('div', 'tf-it tf-ext' + (ok ? ' done' : ''));
+        l.appendChild(el('span', 'tf-ext-data', tfDataCurta(m.data)));
+        l.appendChild(el('span', 'tf-ext-nome', m.nome + ' · ' + m.tipo));
+        l.appendChild(el('span', 'tf-ext-val', tfEuros(m.valor_ca)));
+        l.appendChild(el('span', 'tf-ext-pe ' + (ok ? 'ok' : ''), ok ? 'Apresentada' : 'Por apresentar'));
+        caixa.appendChild(l);
+      });
+      var bar = el('div', 'tf-ext-bar');
+      var ver = el('a', 'btn small', 'Ver formulário');
+      ver.href = '/api/financas/reembolso-ca/formulario.pdf?' + qs; ver.target = '_blank'; ver.rel = 'noopener';
+      bar.appendChild(ver);
+      var prep = el('button', 'btn small primary', 'Anexar formulário e talões à tarefa');
+      prep.type = 'button'; prep.style.marginLeft = '6px';
+      prep.addEventListener('click', function(){
+        prep.disabled = true;
+        var nome = ano + '.' + String(mes).padStart(2, '0') + ' Reembolso de Despesas - 1158 Marco Bastos.pdf';
+        fetch('/api/financas/reembolso-ca/formulario.pdf?' + qs, { credentials: 'same-origin' }).then(function(r){ if (!r.ok) throw new Error(); return r.blob(); })
+          .then(function(b){ var fd = new FormData(); fd.append('ficheiro', new File([b], nome, { type: 'application/pdf' })); fd.append('papel', 'anexo');
+            return fetch('/api/tarefas/' + t.id + '/anexo', { method: 'POST', body: fd, credentials: 'same-origin' }); })
+          .then(function(){ return Promise.all((d.documentos || []).map(function(doc){
+            return apiGestao('/api/documentos/' + doc.id + '/relacionar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'tarefa', item_id: t.id, papel: 'fatura' }) }).catch(function(){}); })); })
+          .then(function(){ toast('Formulário e ' + (d.documentos || []).length + ' talão(ões) anexados.'); if (typeof tfAbrir === 'function') tfAbrir(t.id); })
+          .catch(function(){ prep.disabled = false; toast('Não deu para anexar.'); });
+      });
+      bar.appendChild(prep);
+      var falta = ms.filter(function(m){ return m.estado !== 'apresentado'; }).map(function(m){ return m.id; });
+      if (falta.length) {
+        var bt = el('button', 'btn small', 'Marcar como apresentadas (' + falta.length + ')');
+        bt.type = 'button'; bt.style.marginLeft = '6px';
+        bt.addEventListener('click', function(){ bt.disabled = true;
+          apiGestao('/api/financas/movimentos/reembolsar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: falta, empresa_id: d.empresa, estado: 'apresentado' }) })
+            .then(function(){ toast('Despesas marcadas como apresentadas.'); desenhar(); }, function(){ bt.disabled = false; toast('Não deu para mudar o estado.'); }); });
+        bar.appendChild(bt);
+      }
+      caixa.appendChild(bar);
+    }).catch(function(){ clear(caixa); caixa.appendChild(el('p', 'tf-ext-nota', 'Não foi possível ler as despesas.')); });
+  };
+  desenhar();
+  return sec;
+}
 function tfDespesasDoExtrato(t, mes, ano){
   var sec = el('div', 'tf-sec');
   var lbl = el('div', 'tf-lbl', 'Despesas do extrato');
