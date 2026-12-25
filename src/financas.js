@@ -82,6 +82,9 @@ async function preparar() {
        cada vez, a renda paga no mes seguinte): conta nesse mes, nao no dia
        em que saiu do banco. Pode ir no movimento ou em cada parte dele. */
     await query('ALTER TABLE fin_movimentos ADD COLUMN IF NOT EXISTS mes_ref TEXT');
+    /* Contas das meninas (cartão GR8, poupanças): podem sair das contas ou
+       ver-se sozinhas, com o filtro «meninas». */
+    await query('ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS das_meninas BOOLEAN NOT NULL DEFAULT FALSE');
     await query('ALTER TABLE fin_mov_partes ADD COLUMN IF NOT EXISTS mes_ref TEXT');
     console.log('[farol] financas: tabelas prontas.');
     /* O dinheiro que uma pessoa manda nao e uma venda: as sugestoes do modelo
@@ -110,7 +113,7 @@ function chave(s) {
 /* ---------------- dados de base ---------------- */
 async function base() {
   const [contas, cats, ctx] = await Promise.all([
-    all('SELECT id, nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, ativo, sort, nota, identificadores, empresa_id, iban, bic, titulares, (mapa IS NOT NULL) AS tem_mapa FROM fin_contas ORDER BY ativo DESC, sort, nome'),
+    all('SELECT id, nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, ativo, sort, nota, identificadores, empresa_id, iban, bic, titulares, das_meninas, (mapa IS NOT NULL) AS tem_mapa FROM fin_contas ORDER BY ativo DESC, sort, nome'),
     all('SELECT id, grupo, nome, natureza, fixa, context_id, ativo, sort FROM fin_categorias ORDER BY sort, grupo, nome'),
     all('SELECT id, name, parent_id FROM contexts')
   ]);
@@ -183,6 +186,8 @@ function passa(m, f, B) {
   if (f.ambito === 'profissional' && (conta.pessoal || inv)) return false;
   if (f.ambito === 'investimentos' && !inv) return false;
   if (f.conta && f.conta.length && f.conta.indexOf(m.conta_id) < 0) return false;
+  if (f.meninas === 'excluir' && conta.das_meninas) return false;
+  if (f.meninas === 'so' && !conta.das_meninas) return false;
   if (f.area) {
     const ctx = m.context_id || conta.context_id;
     if (!ctx) return false;
@@ -1491,7 +1496,7 @@ async function ligarIdentificadores(B) {
 
 /* ---------------- rotas ---------------- */
 function instalar(app) {
-  const f = (q) => ({ ambito: q.ambito || 'tudo', area: q.area ? Number(q.area) : null, conta: q.conta ? String(q.conta).split(',').map(Number).filter(Boolean) : null });
+  const f = (q) => ({ ambito: q.ambito || 'tudo', meninas: ['excluir', 'so'].includes(q.meninas) ? q.meninas : 'incluir', area: q.area ? Number(q.area) : null, conta: q.conta ? String(q.conta).split(',').map(Number).filter(Boolean) : null });
   const mesQ = (q) => (/^\d{4}-\d{2}$/.test(q.mes || '') ? q.mes : mesDe(hojeIso()));
 
   app.get('/api/financas/base', async (req, res) => {
@@ -1566,7 +1571,7 @@ function instalar(app) {
   });
 
   /* ---- contas ---- */
-  const CAMPOS_CONTA = ['nome', 'tipo', 'instituicao', 'context_id', 'pessoal', 'saldo_inicial', 'saldo_inicial_em', 'ativo', 'sort', 'nota', 'identificadores', 'empresa_id', 'iban', 'bic', 'titulares'];
+  const CAMPOS_CONTA = ['nome', 'tipo', 'instituicao', 'context_id', 'pessoal', 'saldo_inicial', 'saldo_inicial_em', 'ativo', 'sort', 'nota', 'identificadores', 'empresa_id', 'iban', 'bic', 'titulares', 'das_meninas'];
   /* O IBAN guarda-se sem espacos e em maiusculas, e so se aceita se o
      digito de controlo (mod 97) bater certo. */
   function ibanConta(v) {

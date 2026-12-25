@@ -154,6 +154,7 @@ function fn_financas_movimentos(corpo){
       function(v){ FN.ambito = v || 'tudo'; FN.cache = {};
         FN.mov.conta = String(FN.mov.conta || '').split(',').filter(Boolean).filter(function(id){ var c = fnConta(Number(id)); return c && fnContaNoAmbito(c); }).join(',');
         fnGuardar(); fnRender(); }));
+    f1.appendChild(fnSelMeninas());
     /* Credito ou debito: outra pergunta que a do estado, pode-se ver «por
        categorizar» so das saidas. */
     f1.appendChild(caixa('Entradas ou saídas', [['','Entradas e saídas'],['credito','Só entradas'],['debito','Só saídas']], FN.mov.sinal, function(v){ FN.mov.sinal = v; mudar(); }));
@@ -318,7 +319,7 @@ function fnTopos(){
 var FN_MOV_PAG = 200;
 function fnMovQs(){
   var per = fnPeriodoMov();
-  return fnQs({ id: FN.mov.so || '', estado: FN.mov.estado, sinal: FN.mov.sinal || '', cc_pessoa: FN.mov.cc || '', conta: FN.mov.conta, categoria: FN.mov.categoria, projeto: FN.mov.projeto || '', evento: FN.mov.evento || '', pessoa: FN.mov.pessoa || '', q: FN.mov.q, de: per.de, ate: per.ate, ambito: FN.ambito, area: FN.area });
+  return fnQs({ id: FN.mov.so || '', estado: FN.mov.estado, sinal: FN.mov.sinal || '', cc_pessoa: FN.mov.cc || '', conta: FN.mov.conta, categoria: FN.mov.categoria, projeto: FN.mov.projeto || '', evento: FN.mov.evento || '', pessoa: FN.mov.pessoa || '', q: FN.mov.q, de: per.de, ate: per.ate, ambito: FN.ambito, meninas: FN.meninas || 'incluir', area: FN.area });
 }
 /* A lista dos projetos, para pôr um movimento num (o casamento, a casa nova).
    Os programas ficam de fora: guardam projetos, não movimentos. */
@@ -2671,7 +2672,7 @@ function fnOrcSugerirJanela(){
   j.mod.classList.add('fn-sugmod');
   Promise.all([
     apiGestao('/api/financas/movimentos?de=' + ini + '-01&ate=' + fim + '-' + new Date(Number(fim.slice(0, 4)), Number(fim.slice(5, 7)), 0).getDate() + '&limite=50000&ambito=tudo'),
-    apiGestao('/api/financas/orcamentos?ambito=' + (FN.ambito || 'tudo'))
+    apiGestao('/api/financas/orcamentos?ambito=' + (FN.ambito || 'tudo') + '&meninas=' + (FN.meninas || 'incluir'))
   ]).then(function(r){
     clear(area);
     var ms = r[0].movimentos || [], orc = {};

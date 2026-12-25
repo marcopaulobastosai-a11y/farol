@@ -30,10 +30,11 @@ var FN = {
     if (g){
       if (g.aba) FN.aba = Object.assign(FN.aba, g.aba);
       if (g.ambito) FN.ambito = g.ambito;
+      if (g.meninas) FN.meninas = g.meninas;
     }
   } catch (e) {}
 })();
-function fnGuardar(){ try { localStorage.setItem('fnEstado', JSON.stringify({ aba: FN.aba, ambito: FN.ambito })); } catch (e) {} }
+function fnGuardar(){ try { localStorage.setItem('fnEstado', JSON.stringify({ aba: FN.aba, ambito: FN.ambito, meninas: FN.meninas || 'incluir' })); } catch (e) {} }
 
 var FN_ABAS = {
   financas: [['resumo','Resumo'],['movimentos','Movimentos'],['iban','Contas bancárias'],['orcamentos','Orçamentos'],['analise','Análise'],['eventos','Eventos'],['relatorios','Relatórios'],['partilhadas','Contas partilhadas'],['categorias','Categorias & IA']],
@@ -337,9 +338,23 @@ function fnContaNoAmbito(c){
   if (amb === 'pessoal') return !!c.pessoal && !inv;
   if (amb === 'profissional') return !c.pessoal && !inv;
   if (amb === 'investimentos') return inv;
+  if (FN.meninas === 'excluir' && c.das_meninas) return false;
+  if (FN.meninas === 'so' && !c.das_meninas) return false;
   return true;
 }
-function fnFiltro(){ return { ambito: FN.ambito, area: FN.area, mes: FN.mes }; }
+function fnFiltro(){ return { ambito: FN.ambito, meninas: FN.meninas || 'incluir', area: FN.area, mes: FN.mes }; }
+/* Contas das meninas: com elas, sem elas, ou só elas. Fica lembrado. */
+function fnSelMeninas(){
+  var s = h('select', { class: 'fn-sel fn-selc' + (FN.meninas && FN.meninas !== 'incluir' ? ' on' : ''), 'aria-label': 'Contas das meninas', title: 'Contas das meninas (cartão GR8, poupanças)' });
+  [['incluir','Com as contas das meninas'],['excluir','Sem as contas das meninas'],['so','Só as contas das meninas']].forEach(function(o){ s.appendChild(h('option', { value: o[0] }, o[1])); });
+  s.value = FN.meninas || 'incluir';
+  s.addEventListener('change', function(){
+    FN.meninas = s.value; FN.cache = {};
+    if (FN.mov) FN.mov.conta = String(FN.mov.conta || '').split(',').filter(Boolean).filter(function(id){ var c = fnConta(Number(id)); return c && fnContaNoAmbito(c); }).join(',');
+    fnGuardar(); fnRender();
+  });
+  return s;
+}
 
 /* Depois de gravar: esquece o que estava lido e volta a desenhar. */
 function fnMudou(){
@@ -830,6 +845,7 @@ function fnPassoMes(){
 function fnBarraFiltros(corpo, comMes, extra, aposArea){
   var b = h('div', { class: 'fn-barra' });
   b.appendChild(fnSegAmbito());
+  b.appendChild(fnSelMeninas());
   b.appendChild(fnSelArea());
   /* A procura fica aqui, logo a seguir a area: e o que mais se usa. */
   if (aposArea) b.appendChild(aposArea);
