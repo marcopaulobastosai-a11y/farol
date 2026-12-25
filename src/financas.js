@@ -166,7 +166,7 @@ async function movimentosEntre(de, ate, f, B) {
     /* Dividido: cada parte conta por si (e no seu mês, se tiver um). */
     ps.forEach((p) => {
       const x = Object.assign({}, m, {
-        valor: Number(p.valor), categoria_id: p.pessoa_id ? null : p.categoria_id,
+        valor: Number(p.valor), categoria_id: p.pessoa_id ? null : (p.categoria_id || m.categoria_id),
         _nat: p.pessoa_id ? 'partilha' : null, cc_ligado: false, data: dataRef(p.mes_ref, m.data)
       });
       if (dentro(x)) out.push(x);
