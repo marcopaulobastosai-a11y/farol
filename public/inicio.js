@@ -33,7 +33,8 @@ var IN_CSS =
   '#view-inicio .in-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}' +
   '@media (max-width:1200px){#view-inicio .in-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
   '@media (max-width:760px){#view-inicio .in-grid{grid-template-columns:1fr}}' +
-  '#view-inicio .in-grid > .card{margin:0;min-width:0}' +
+  '#view-inicio .in-grid > .card{margin:0;min-width:0;overflow:hidden}' +
+  '#view-inicio .in-alerta > *,#view-inicio .in-linha > *{min-width:0}' +
   '#view-inicio .in-grid > .card.largo{grid-column:span 2}' +
   '@media (max-width:760px){#view-inicio .in-grid > .card.largo{grid-column:auto}}' +
   '#view-inicio .card header .lk{font-size:.75rem;color:var(--accent-ink);background:none;border:0;cursor:pointer;font-weight:600;padding:0}' +
@@ -156,7 +157,9 @@ function inDesenhar() {
   /* ---- olá ---- */
   var hora = new Date().getHours();
   var ola = el('div', 'in-ola'), t = el('div');
-  t.appendChild(el('h2', null, (hora < 13 ? 'Bom dia' : hora < 20 ? 'Boa tarde' : 'Boa noite') + (window.ME && ME.name ? ', ' + String(ME.name).split(' ')[0] : '')));
+  var h2 = el('h2', null, (hora < 13 ? 'Bom dia' : hora < 20 ? 'Boa tarde' : 'Boa noite') + (IN.nome ? ', ' + IN.nome : ''));
+  t.appendChild(h2);
+  if (!IN.nome) inLer('/api/me').then(function (m) { if (m && m.pessoa) { IN.nome = String(m.pessoa).split(' ')[0]; h2.textContent += ', ' + IN.nome; } }, function () {});
   t.appendChild(el('p', null, ((window.D && D.meta && D.meta.today_label) || '') + ((window.D && D.meta && D.meta.week_label) ? ' · ' + D.meta.week_label : '')));
   ola.appendChild(t);
   v.appendChild(ola);
@@ -303,7 +306,8 @@ function inAgenda(box) {
     var t = el('div', 't');
     t.appendChild(el('b', null, e.title));
     var n = inDias(e.day);
-    t.appendChild(el('small', null, (n <= 0 ? 'hoje' : n === 1 ? 'amanhã' : 'daqui a ' + n + ' dias') + (e.at ? ' · ' + String(e.at).slice(0, 5) : '') + (e.location ? ' · ' + e.location : '')));
+    var fim = e.ends_on && e.ends_on !== e.day ? new Date(e.ends_on + 'T00:00:00').toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' }).replace('.', '') : null;
+    t.appendChild(el('small', null, (n < 0 ? 'a decorrer' + (fim ? ' até ' + fim : '') : n === 0 ? 'hoje' + (fim ? ' até ' + fim : '') : n === 1 ? 'amanhã' : 'daqui a ' + n + ' dias') + (e.at ? ' · ' + String(e.at).slice(0, 5) : '') + (e.location ? ' · ' + e.location : '')));
     r.appendChild(d); r.appendChild(t);
     r.addEventListener('click', inIr('agenda'));
     box.appendChild(r);
@@ -393,8 +397,10 @@ function inAtencao(box, d, completo) {
   if (e && (e.caducados || e.caducar || e.em_falta)) add(e.caducados ? 'bad' : 'warn', 'Stock de emergência', (e.prontidao != null ? e.prontidao + '%' : ''),
     [e.caducados ? e.caducados + ' caducados' : '', e.caducar ? e.caducar + ' a caducar' : '', e.em_falta ? e.em_falta + ' em falta' : ''].filter(Boolean).join(' · '), function () { if (typeof seAbrir === 'function') seAbrir('stock'); else show('casa'); });
   var pr = d.pre && !d.pre.erro ? d.pre : null;
-  if (pr && pr.ocasiao && pr.resumo && (pr.resumo.sem_presente || pr.resumo.atrasados)) add('info', 'Presentes · ' + pr.ocasiao.nome, pr.resumo.sem_presente ? String(pr.resumo.sem_presente) : '',
-    [pr.resumo.sem_presente ? pr.resumo.sem_presente + ' pessoas sem presente' : '', pr.resumo.atrasados ? pr.resumo.atrasados + ' atrasados' : ''].filter(Boolean).join(' · '), inIr('presentes'));
+  var conta = function (x) { return Array.isArray(x) ? x.length : (Number(x) || 0); };
+  var semP = pr && pr.resumo ? conta(pr.resumo.sem_presente) : 0, atr = pr && pr.resumo ? conta(pr.resumo.atrasados) : 0;
+  if (pr && pr.ocasiao && (semP || atr)) add(atr ? 'warn' : 'info', 'Presentes · ' + pr.ocasiao.nome, semP ? String(semP) : String(atr),
+    [semP ? semP + (semP === 1 ? ' pessoa sem presente' : ' pessoas sem presente') : '', atr ? atr + ' atrasados' : ''].filter(Boolean).join(' · '), inIr('presentes'));
   var ord = { bad: 0, warn: 1, info: 2 };
   al.sort(function (a, b) { return ord[a.nivel] - ord[b.nivel]; });
   if (!al.length) {
