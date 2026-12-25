@@ -446,6 +446,16 @@ function instalar(app, deps) {
     } catch (e) { falha(res, e, 'gravar a conta'); }
   });
 
+  /* A sessão tal como o banco a vê agora: que contas é que a autorização
+     cobre (para saber se falta alguma, ex.: contas Junior do Revolut). */
+  app.get('/api/financas/banco/ligacoes/:id(\\d+)/sessao', async (req, res) => {
+    try {
+      const l = (await all('SELECT session_id FROM fin_banco_ligacoes WHERE id = $1', [Number(req.params.id)]))[0];
+      if (!l || !l.session_id) throw erro(404, 'Ligação sem sessão.');
+      res.json(await eb('GET', '/sessions/' + l.session_id));
+    } catch (e) { falha(res, e, 'ler a sessão do banco'); }
+  });
+
   /* O que a API devolve, tal e qual (para conferir datas e textos). */
   app.get('/api/financas/banco/contas/:uid/bruto', async (req, res) => {
     try {
