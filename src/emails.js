@@ -327,7 +327,7 @@ function dataDoNome(nome) {
    anexo), sem espacos a mais. */
 function descricaoDe(notas) {
   return String(notas || '').split('\n')
-    .filter((l) => !/^\s*\[anexo:[^\]]*\]\s*$/i.test(l))
+    .filter((l) => !/^\s*\[(anexo|movimentos):[^\]]*\]\s*$/i.test(l))
     .join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 

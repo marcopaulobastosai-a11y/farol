@@ -1218,9 +1218,9 @@ function fnReembolsoCACriar(es){
     d = r[0];
     dest = ((r[1] && (r[1].destinatarios || r[1])) || []).filter(function(x){ return /reembolso/i.test(x.nome || ''); })[0];
     var quando = d.mes_texto ? d.mes_texto + ' ' + d.ano : (d.mes ? String(d.mes).padStart(2, '0') + '/' + d.ano : '');
-    var notas = 'Pedido de reembolso ao CA Serviços (GAF), ' + fnEur(d.total) + ':\n' + d.movimentos.map(function(m){
+    var notas = d.movimentos.map(function(m){
       return '- ' + fnData(m.data) + ' · ' + m.nome + ' · ' + m.tipo + ' · ' + fnEur(m.valor_ca); }).join('\n') +
-      '\n\nAssinar o formulário (Chave Móvel Digital), reencaminhar do email do CA e enviar os originais por correio interno.\n[movimentos:' + ids + ']';
+      '\n\nTotal: ' + fnEur(d.total) + '\n[movimentos:' + ids + ']';
     return J('/api/gestao/tarefas', 'POST', { title: 'Reembolso de Despesas CA ' + quando, due_on: new Date().toISOString().slice(0, 10), context_id: 8, notes: notas });
   }).then(function(){
     return apiGestao('/api/gestao').then(function(g){
