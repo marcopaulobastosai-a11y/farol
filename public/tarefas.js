@@ -2270,7 +2270,7 @@ function tfReembolsoCA(t, mes, ano){
       clear(caixa);
       var ms = d.movimentos || [];
       lbl.textContent = 'Despesas a reembolsar pelo CA · ' + tfEuros(d.total || 0);
-      caixa.appendChild(el('p', 'tf-ext-nota', 'Pagas do teu bolso com data em ' + String(mes).padStart(2, '0') + '/' + ano + ' e marcadas como despesa de representação do Crédito Agrícola. ' +
+      caixa.appendChild(el('p', 'tf-ext-nota', 'Pagas do teu bolso com talões de ' + String(mes).padStart(2, '0') + '/' + ano + ' e marcadas como despesa de representação do Crédito Agrícola. ' +
         (d.documentos || []).length + ' talão(ões) agarrado(s).'));
       if (!ms.length) { caixa.appendChild(el('p', 'tf-ext-nota', 'Sem despesas neste mês.')); return; }
       ms.forEach(function(m){

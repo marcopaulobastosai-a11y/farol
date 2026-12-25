@@ -35,7 +35,9 @@ function tipoDe(cat) {
   if (/portage|via verde/.test(c)) return { grupo: 'viatura', tipo: 'Portagens' };
   if (/estaciona/.test(c)) return { grupo: 'viatura', tipo: 'Estacionamento' };
   if (/combust|abastec/.test(c)) return { grupo: 'viatura', tipo: 'Combustível' };
-  if (/refei|restaur|almo/.test(c) && !/represent/.test(c)) return { grupo: 'outras', tipo: 'Refeições em serviço' };
+  /* Só «Refeições em serviço» quando a categoria o diz; um jantar ou almoço
+     pago pelo CA é despesa de representação. */
+  if (/refei[cç][oõ]es? em servi/.test(c)) return { grupo: 'outras', tipo: 'Refeições em serviço' };
   return { grupo: 'outras', tipo: 'Despesas de representação' };
 }
 
@@ -53,7 +55,11 @@ async function despesasDoMes(ano, mes) {
        LEFT JOIN fin_categorias c ON c.id = m.categoria_id
       WHERE m.repres_empresa_id = $1 AND m.valor < 0
         AND (ct.empresa_id IS NULL OR ct.empresa_id <> $1)
-        AND m.data >= $2::date AND m.data < ($2::date + interval '1 month')
+        /* O mês é o do documento (regra do GAF: um reembolso por mês, pela data
+           dos talões). Quando o pagamento saiu noutro mês, o «mês a que se
+           refere» do movimento manda. */
+        AND COALESCE(to_date(m.mes_ref || '-01', 'YYYY-MM-DD'), m.data) >= $2::date
+        AND COALESCE(to_date(m.mes_ref || '-01', 'YYYY-MM-DD'), m.data) < ($2::date + interval '1 month')
         AND COALESCE(m.repres_estado, '') <> 'reembolsado'
       ORDER BY m.data, m.id`, [emp, de]);
   const linhas = { viatura: {}, outras: {} };
