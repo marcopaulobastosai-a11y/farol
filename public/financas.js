@@ -362,7 +362,37 @@ function fnMudou(){
      volta a ler-se com o que mudou. */
   if (FN.movJanela) { FN.movJanela.fechar(); FN.movJanela = null; }
   FN.cache = {}; FN.base = null; FN.ents = null; FN.ccNomes = null;
+  /* Voltar a ler a lista não pode atirar para o topo: guarda-se onde se
+     estava e volta-se lá quando a lista nova estiver desenhada. */
+  var guardados = fnScrollsGuardar();
   fnRender();
+  fnScrollsRepor(guardados);
+}
+function fnScrollsGuardar(){
+  var els = [document.scrollingElement || document.documentElement].concat(Array.prototype.slice.call(document.querySelectorAll('main, .main, .app-main, .fn-tab-wrap, .fn-tabela, [data-scroll]')));
+  var out = [];
+  els.forEach(function(el){ if (el && el.scrollTop > 0) out.push({ el: el, sel: fnScrollSel(el), top: el.scrollTop }); });
+  return out;
+}
+function fnScrollSel(el){
+  if (el === document.scrollingElement || el === document.documentElement) return null;
+  if (el.id) return '#' + el.id;
+  var c = (el.className && typeof el.className === 'string') ? el.className.trim().split(/\s+/)[0] : '';
+  return el.tagName.toLowerCase() + (c ? '.' + c : '');
+}
+function fnScrollsRepor(gs){
+  if (!gs.length) return;
+  var t0 = Date.now();
+  (function tentar(){
+    var falta = false;
+    gs.forEach(function(g){
+      var el = g.el.isConnected ? g.el : (g.sel ? document.querySelector(g.sel) : (document.scrollingElement || document.documentElement));
+      if (!el) { falta = true; return; }
+      if (el.scrollHeight - el.clientHeight < g.top - 2) { falta = true; return; }
+      if (Math.abs(el.scrollTop - g.top) > 2) el.scrollTop = g.top;
+    });
+    if (falta && Date.now() - t0 < 4000) setTimeout(tentar, 120);
+  })();
 }
 function fnLer(chave, url){
   if (FN.cache[chave]) return Promise.resolve(FN.cache[chave]);
