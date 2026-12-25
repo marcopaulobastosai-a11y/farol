@@ -19,7 +19,30 @@
  */
 'use strict';
 
-var HO = { dados: null, lido: 0, aPedir: false };
+var HO = { dados: null, lido: 0, aPedir: false, mes: null, atual: null, hist: null, histLido: 0 };
+/* Meses de orcamento (o ciclo de 25 a 24 com o nome do mes em que acaba).
+   HO.mes vazio e o mes corrente; com um mes passado o cartao mostra se esse
+   mes cumpriu (25 dez 2026, pedido do Marco). */
+function hoSomaMes(ym, n) { var y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7)) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + String(m + 1).padStart(2, '0'); }
+function hoPassado() { return Boolean(HO.mes && HO.atual && HO.mes < HO.atual); }
+function hoMesLongo(ym) { return new Date(ym + '-15T00:00:00').toLocaleDateString('pt-PT', { month: 'long', year: 'numeric' }); }
+function hoTotais(d) {
+  var orc = 0, gasto = 0, dentro = 0, n = 0;
+  (d.linhas || []).filter(function (l) { return l.natureza === 'despesa'; }).forEach(function (l) {
+    var g = Math.max(0, Number(l.gasto) || 0), tem = Number(l.mensal) + (l.acumula ? Number(l.acumulado) : 0);
+    orc += Number(l.mensal); gasto += g; n++;
+    if (g <= tem + Math.max(1, tem * 0.02)) dentro++;
+  });
+  return { orc: orc, gasto: gasto, dentro: dentro, n: n };
+}
+function hoIr(n) {
+  var base = HO.mes || HO.atual; if (!base) return;
+  var alvo = hoSomaMes(base, n);
+  if (HO.atual && alvo >= HO.atual) alvo = null;
+  if (alvo === HO.mes) return;
+  HO.mes = alvo; HO.dados = null; HO.lido = 0;
+  hoLer(true);
+}
 
 var HO_CSS =
   '#hoOrc .ho-tot{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}' +
@@ -29,6 +52,25 @@ var HO_CSS =
   '#hoOrc .ho-bar i{display:block;height:100%;background:var(--accent);border-radius:4px;max-width:100%}' +
   '#hoOrc .ho-bar i.over{background:var(--bad)}#hoOrc .ho-bar i.near{background:var(--warn)}' +
   '#hoOrc .ho-bar em{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);opacity:.55;border-radius:1px}' +
+  '#hoOrc header{flex-wrap:wrap;gap:8px}' +
+  '#hoOrc .ho-nav{display:inline-flex;align-items:center;gap:2px;border:1px solid var(--line);border-radius:999px;padding:2px;background:var(--surface-2)}' +
+  '#hoOrc .ho-nav button{border:0;background:none;width:26px;height:24px;border-radius:999px;cursor:pointer;color:var(--ink-2);font-size:1rem;line-height:1}' +
+  '#hoOrc .ho-nav button:hover:not(:disabled){background:var(--surface);box-shadow:var(--shadow)}' +
+  '#hoOrc .ho-nav button:disabled{opacity:.3;cursor:default}' +
+  '#hoOrc .ho-nav span{font-family:var(--mono);font-size:.6875rem;letter-spacing:.04em;color:var(--muted);padding:0 6px;white-space:nowrap}' +
+  '#hoOrc .ho-veredito{display:flex;align-items:center;gap:10px;border-radius:10px;padding:10px 12px;margin:0 0 10px;font-size:.8125rem}' +
+  '#hoOrc .ho-veredito.ok{background:color-mix(in srgb,var(--good) 12%,transparent);color:var(--good)}' +
+  '#hoOrc .ho-veredito.bad{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}' +
+  '#hoOrc .ho-veredito b{font-size:.9375rem}' +
+  '#hoOrc .ho-veredito small{color:var(--ink-2);margin-left:auto;text-align:right}' +
+  '#hoOrc .ho-hist{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:2px 0 12px}' +
+  '#hoOrc .ho-hist button{border:1px solid var(--line-soft);background:var(--surface);border-radius:8px;padding:6px 4px 5px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;font:inherit}' +
+  '#hoOrc .ho-hist button:hover{border-color:var(--accent)}#hoOrc .ho-hist button.on{border-color:var(--accent);background:var(--accent-soft)}' +
+  '#hoOrc .ho-hist .col{width:14px;height:34px;background:var(--line-soft);border-radius:3px;position:relative;overflow:hidden}' +
+  '#hoOrc .ho-hist .col i{position:absolute;left:0;right:0;bottom:0;background:var(--good);border-radius:3px}#hoOrc .ho-hist .col i.over{background:var(--bad)}' +
+  '#hoOrc .ho-hist .m{font-family:var(--mono);font-size:.625rem;color:var(--muted);text-transform:uppercase}' +
+  '#hoOrc .ho-hist .p{font-family:var(--mono);font-size:.625rem;color:var(--ink-2)}' +
+  '#hoOrc .ho-hist .p.bad{color:var(--bad)}' +
   '#hoOrc .ho-leg{display:flex;justify-content:space-between;font-size:.6875rem;color:var(--faint);margin-bottom:10px}' +
   '#hoOrc h4{font-family:var(--mono);font-size:.6875rem;letter-spacing:.07em;text-transform:uppercase;font-weight:500;color:var(--muted);margin:12px 0 4px;display:flex;gap:6px}' +
   '#hoOrc h4 .n{color:var(--faint)}' +
@@ -228,7 +270,7 @@ function hoLinha(x, tipo, r) {
     var proj = r.f > 0 ? x.gasto / r.f : x.gasto;
     nt = el('span', 'nt warn', Math.round(x.pct) + '% gasto com ' + Math.round(r.f * 100) + '% do mês · restam ' + hoEur(x.tem - x.gasto) +
       (proj > x.tem ? ' · a este ritmo, ' + hoEur(proj) : ''));
-  } else nt = el('span', 'nt', 'Ainda sem movimento este mês');
+  } else nt = el('span', 'nt', hoPassado() ? 'Sem movimento nesse mês' : 'Ainda sem movimento este mês');
   li.appendChild(nt);
   li.addEventListener('click', function(){ hoMovimentos(x.l); });
   return li;
@@ -263,8 +305,19 @@ function hoDesenhar() {
   clear(card);
   var hd = el('header');
   hd.appendChild(el('h3', null, 'Orçamento'));
-  var st = el('span', 'mono', hoMesNome());
-  hd.appendChild(st);
+  var nav = el('span', 'ho-nav');
+  var ant = el('button', null, '‹'); ant.type = 'button'; ant.title = 'Mês anterior'; ant.setAttribute('aria-label', 'Mês anterior');
+  ant.disabled = !HO.atual; ant.addEventListener('click', function () { hoIr(-1); });
+  var st = el('span', null, HO.mes ? hoMesLongo(HO.mes) : hoMesNome());
+  var seg = el('button', null, '›'); seg.type = 'button'; seg.title = 'Mês seguinte'; seg.setAttribute('aria-label', 'Mês seguinte');
+  seg.disabled = !HO.mes; seg.addEventListener('click', function () { hoIr(1); });
+  nav.appendChild(ant); nav.appendChild(st); nav.appendChild(seg);
+  hd.appendChild(nav);
+  if (HO.mes) {
+    var volta = el('button', 'btn small', 'Mês atual'); volta.type = 'button';
+    volta.addEventListener('click', function () { HO.mes = null; HO.dados = null; hoLer(true); });
+    hd.appendChild(volta);
+  }
   var ver = el('button', 'btn small', 'Ver orçamentos');
   ver.type = 'button';
   ver.addEventListener('click', hoAbrir);
@@ -277,19 +330,29 @@ function hoDesenhar() {
     card.appendChild(el('p', 'ho-vazio', 'Ainda sem orçamentos. Criam-se em Finanças › Orçamentos.'));
     return;
   }
-  var r = c.r;
-  st.textContent = (r.de ? hoDataCurta(r.de) + ' – ' + hoDataCurta(r.ate) : hoMesNome()) + ' · dia ' + r.dia + ' de ' + r.dias;
+  var r = c.r, passado = hoPassado();
+  st.textContent = (r.de ? hoDataCurta(r.de) + ' – ' + hoDataCurta(r.ate) : hoMesNome()) + (passado ? '' : ' · dia ' + r.dia + ' de ' + r.dias);
+  if (passado) {
+    /* Mes fechado: o veredito primeiro - cumpriu ou nao, e por quanto. */
+    var T = hoTotais(HO.dados), cumpriu = T.gasto <= T.orc + 0.005;
+    var v = el('div', 'ho-veredito ' + (cumpriu ? 'ok' : 'bad'));
+    v.appendChild(el('b', null, cumpriu ? '✓ Cumprido' : '✕ Excedido'));
+    v.appendChild(el('span', null, cumpriu ? 'sobraram ' + hoEur(T.orc - T.gasto) : hoEur(T.gasto - T.orc) + ' acima'));
+    v.appendChild(el('small', null, T.dentro + ' de ' + T.n + ' categorias dentro'));
+    card.appendChild(v);
+  }
 
   var tot = el('div', 'ho-tot');
   tot.appendChild(el('b', null, hoEur(c.gasto)));
   tot.appendChild(el('span', null, 'de ' + hoEur(c.orc) + ' · ' + Math.round(c.gasto / c.orc * 100) + '%'));
   card.appendChild(tot);
   var pctT = c.gasto / c.orc * 100;
-  card.appendChild(hoBarra(pctT, r.f, pctT > 100 ? 'over' : (pctT > r.f * 100 + 10 ? 'near' : '')));
+  card.appendChild(hoBarra(pctT, passado ? null : r.f, pctT > 100 ? 'over' : (pctT > r.f * 100 + 10 ? 'near' : '')));
   var leg = el('div', 'ho-leg');
-  leg.appendChild(el('span', null, 'Disponível ' + hoEur(c.orc - c.gasto)));
-  leg.appendChild(el('span', null, 'Mês a ' + Math.round(r.f * 100) + '%'));
+  leg.appendChild(el('span', null, (passado ? (c.orc >= c.gasto ? 'Sobrou ' : 'Faltou ') : 'Disponível ') + hoEur(Math.abs(c.orc - c.gasto))));
+  leg.appendChild(el('span', null, passado ? 'Mês fechado' : 'Mês a ' + Math.round(r.f * 100) + '%'));
   card.appendChild(leg);
+  hoHistorico(card);
 
   /* Os favoritos (a estrela em Financas > Orcamentos): sempre a vista, com a
      barra e o que resta, estejam bem ou mal. */
@@ -342,11 +405,11 @@ function hoDesenhar() {
      subscricoes - juntam-se numa so linha, para nao encherem o cartao. */
   var grandes = c.fixos.filter(function (x) { return x.tem >= 100; });
   var pequenos = c.fixos.filter(function (x) { return x.tem < 100; });
-  hoBloco(card, 'Fixos por pagar', '', grandes, 'fixo', r);
+  hoBloco(card, passado ? 'Fixos sem movimento' : 'Fixos por pagar', '', grandes, 'fixo', r);
   if (pequenos.length) {
     if (!grandes.length) {
       var tf = el('h4');
-      tf.appendChild(el('span', null, 'Fixos por pagar'));
+      tf.appendChild(el('span', null, passado ? 'Fixos sem movimento' : 'Fixos por pagar'));
       tf.appendChild(el('span', 'n', String(pequenos.length)));
       card.appendChild(tf);
     }
@@ -376,9 +439,49 @@ function hoDesenhar() {
     card.appendChild(ul);
   }
 
-  var ok = el('div', 'ho-ok', c.ok ? c.ok + (c.ok === 1 ? ' categoria dentro do ritmo' : ' categorias dentro do ritmo') : 'Nenhuma categoria dentro do ritmo');
-  if (!c.estourado.length && !c.ritmo.length && !c.fixos.length) ok.textContent = 'Tudo dentro do ritmo · ' + c.ok + ' categorias';
-  card.appendChild(ok);
+  var palavra = passado ? 'do orçamento' : 'do ritmo';
+  var ok = el('div', 'ho-ok', c.ok ? c.ok + (c.ok === 1 ? ' categoria dentro ' : ' categorias dentro ') + palavra : 'Nenhuma categoria dentro ' + palavra);
+  if (!c.estourado.length && !c.ritmo.length && !c.fixos.length) ok.textContent = 'Tudo dentro ' + palavra + ' · ' + c.ok + ' categorias';
+  if (!passado) card.appendChild(ok);
+}
+
+/* Os seis meses fechados antes do corrente, numa faixa: verde se cumpriu,
+   vermelho se passou. Le-se uma vez por cinco minutos; cada mes abre-se. */
+function hoHistorico(card) {
+  if (!HO.atual) return;
+  var box = el('div', 'ho-hist'); box.setAttribute('aria-label', 'Últimos meses');
+  card.appendChild(box);
+  var meses = []; for (var i = 6; i >= 1; i--) meses.push(hoSomaMes(HO.atual, -i));
+  var pinta = function () {
+    clear(box);
+    meses.forEach(function (ym) {
+      var T = HO.hist && HO.hist[ym];
+      var b = el('button'); b.type = 'button';
+      if (HO.mes === ym) b.className = 'on';
+      var col = el('span', 'col'), fill = document.createElement('i');
+      var pct = T && T.orc ? T.gasto / T.orc * 100 : 0;
+      fill.style.height = Math.min(100, pct) + '%'; if (pct > 100.05) fill.className = 'over';
+      col.appendChild(fill);
+      b.appendChild(col);
+      b.appendChild(el('span', 'm', new Date(ym + '-15T00:00:00').toLocaleDateString('pt-PT', { month: 'short' }).replace('.', '')));
+      b.appendChild(el('span', 'p' + (pct > 100.05 ? ' bad' : ''), T ? (T.orc ? Math.round(pct) + '%' : '—') : '…'));
+      b.title = T ? hoMesLongo(ym) + ': ' + hoEur(T.gasto) + ' de ' + hoEur(T.orc) + ' · ' + T.dentro + ' de ' + T.n + ' categorias dentro' : hoMesLongo(ym);
+      b.addEventListener('click', function () { HO.mes = HO.mes === ym ? null : ym; HO.dados = null; hoLer(true); });
+      box.appendChild(b);
+    });
+  };
+  pinta();
+  if (HO.hist && Date.now() - HO.histLido < 300000) return;
+  if (HO.aLerHist) return;
+  HO.aLerHist = true;
+  Promise.all(meses.map(function (ym) {
+    return fetch('/api/financas/orcamentos?ambito=pessoal&mes=' + ym, { credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { return [ym, d ? hoTotais(d) : null]; }, function () { return [ym, null]; });
+  })).then(function (xs) {
+    HO.hist = {}; xs.forEach(function (x) { if (x[1]) HO.hist[x[0]] = x[1]; });
+    HO.histLido = Date.now(); HO.aLerHist = false;
+    if (document.body.contains(box)) pinta();
+  });
 }
 
 /* Le os orcamentos no maximo uma vez por minuto; o Actualizar do topo
@@ -388,9 +491,14 @@ function hoLer(forcar) {
   if (HO.aPedir) return;
   if (!forcar && HO.dados && Date.now() - HO.lido < 60000) return;
   HO.aPedir = true;
-  fetch('/api/financas/orcamentos?ambito=pessoal', { credentials: 'same-origin' })
+  var pedido = HO.mes;
+  fetch('/api/financas/orcamentos?ambito=pessoal' + (pedido ? '&mes=' + pedido : ''), { credentials: 'same-origin' })
     .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-    .then(function (d) { HO.dados = d; HO.lido = Date.now(); })
+    .then(function (d) {
+      if (!pedido && d.mes) HO.atual = d.mes;
+      if (pedido !== HO.mes) return;   /* entretanto mudou de mes */
+      HO.dados = d; HO.lido = Date.now();
+    })
     .catch(function (e) { console.error('[farol] orcamento no hoje', e); })
     .then(function () { HO.aPedir = false; try { hoDesenhar(); } catch (e) { console.error('[farol] orcamento no hoje', e); } });
 }
