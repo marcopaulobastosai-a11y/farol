@@ -245,14 +245,14 @@ function prJson(url, metodo, corpo){
     body: corpo === undefined ? undefined : JSON.stringify(corpo) });
 }
 function prDest(id){ return ((PR.d && PR.d.destinatarios) || []).find(function(d){ return d.id === id; }) || null; }
-/* Quem pagou: nos (Marco e Lu, ou sem «De»), os pais (dinheiro que nos deram
+/* Quem pagou: nos (Marco e Lu, «Meninos» — pagamos nos —, ou sem «De»), os pais (dinheiro que nos deram
    para comprarmos por eles) ou outros. */
 var PR_PAG = [['nos', 'Nós · Marco e Lu', '#2E7D6B'], ['pais', 'Pais', '#C98A1B'], ['outros', 'Outros', '#8E8AA8']];
 function prPagador(p){
   var t = String(p.de_quem || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
   if (!t) return 'nos';
   if (/\b(avos|avo|pais|bastos|mikas)\b/.test(t)) return 'pais';
-  var resto = t.replace(/\b(marco|paulo|lu|ana|lucia|nos|e)\b/g, '').replace(/[\s,&+]/g, '');
+  var resto = t.replace(/\b(marco|paulo|lu|ana|lucia|nos|e|meninos|meninas|miudos|filhos)\b/g, '').replace(/[\s,&+]/g, '');
   return resto ? 'outros' : 'nos';
 }
 /* Os presentes da ocasiao, ja filtrados por quem pagou. */
