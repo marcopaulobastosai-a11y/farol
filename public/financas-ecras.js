@@ -1474,7 +1474,10 @@ function fnPerguntasMov(p, m){
   var transf = Boolean(m.par_id || m.para_conta_id);
   /* Para uma conta que só serve para identificar (as poupanças das meninas)
      o dinheiro sai de casa e pode ser dividido: as outras perguntas ficam. */
-  var paraFora = Boolean(!m.par_id && m.para_conta_id && (fnConta(m.para_conta_id) || {}).ativo === false);
+  var contaOutra = fnConta(m.par_id ? m.par_conta_id : m.para_conta_id) || {};
+  /* Também as contas das meninas: o dinheiro que lhes vai pode ser de outra
+     pessoa pagar (ex.: a roupa do Davi, a pagar pela Ana Lúcia). */
+  var paraFora = Boolean((!m.par_id && m.para_conta_id && contaOutra.ativo === false) || (transf && contaOutra.das_meninas));
   var pc = m.par_id ? fnConta(m.par_conta_id) : m.para_conta_id ? fnConta(m.para_conta_id) : null;
   var q1 = fnPergunta(p, { titulo: m.valor < 0 ? 'Foi para outra conta tua?' : 'Veio de outra conta tua?', sim: transf,
     resumo: transf ? (m.valor < 0 ? 'Para ' : 'De ') + (pc ? pc.nome : 'outra conta') + ' · não conta como despesa nem receita' : null,
