@@ -70,6 +70,11 @@ var IN_CSS =
   '#view-inicio .in-vazio{font-size:.8125rem;color:var(--muted);padding:6px 0}' +
   '#view-inicio .in-sec{display:flex;align-items:baseline;gap:12px;margin:22px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}' +
   '#view-inicio .in-sec:first-of-type{margin-top:4px}' +
+  '#view-inicio .in-sec{cursor:pointer;user-select:none}' +
+  '#view-inicio .in-sec .chev{margin-left:auto;font-size:.75rem;color:var(--muted);transition:transform .2s;align-self:center}' +
+  '#view-inicio .in-sec.fechada .chev{transform:rotate(-90deg)}' +
+  '#view-inicio .in-sec:hover h3{color:var(--accent-ink)}' +
+  '#view-inicio .in-corpo.fechada{display:none}' +
   '#view-inicio .in-sec h3{margin:0;font-size:1.05rem;font-weight:700;letter-spacing:-.005em}' +
   '#view-inicio .in-sec span{font-size:.75rem;color:var(--muted)}' +
   '#view-inicio .in-sec i{width:10px;height:10px;border-radius:3px;display:inline-block;align-self:center}' +
@@ -188,11 +193,13 @@ function inDesenhar() {
   v.appendChild(ola);
 
   /* ---- Pessoal e família ---- */
-  v.appendChild(inSecao('Pessoal e família', 'património, orçamento da casa e poupança', 'var(--navy,#14213D)'));
+  var cPes = el('div', 'in-corpo');
+  v.appendChild(inSecao('Pessoal e família', 'património, orçamento da casa e poupança', 'var(--navy,#14213D)', 'pessoal', cPes));
+  v.appendChild(cPes);
   var kpis = el('div', 'in-kpis');
-  v.appendChild(kpis);
+  cPes.appendChild(kpis);
   var gPes = el('div', 'in-grid2');
-  v.appendChild(gPes);
+  cPes.appendChild(gPes);
   var cOrc = inCartao('Orçamento familiar', 'Orçamentos', inFin('orcamentos'));
   var cFin = inCartao('Entradas e despesas da casa', 'Finanças', inFin('resumo'));
   gPes.appendChild(cOrc); gPes.appendChild(cFin);
@@ -202,9 +209,11 @@ function inDesenhar() {
   v.appendChild(empBox);
 
   /* ---- Dia a dia ---- */
-  v.appendChild(inSecao('Dia a dia', 'tarefas, o que espera por ti e a agenda', 'var(--faint)'));
+  var cDia = el('div', 'in-corpo');
+  v.appendChild(inSecao('Dia a dia', 'tarefas, o que espera por ti e a agenda', 'var(--faint)', 'dia', cDia));
+  v.appendChild(cDia);
   var grid = el('div', 'in-grid');
-  v.appendChild(grid);
+  cDia.appendChild(grid);
   var cTar = inCartao('Tarefas', 'Abrir', inIr('tarefas'));
   var cAt = inCartao('Precisa de atenção', null);
   var cProg = inCartao('Programas', 'Abrir', inIr('projetos'));
@@ -476,9 +485,27 @@ function inAtencao(box, d, completo) {
   });
 }
 
-function inSecao(titulo, sub, cor) {
+/* Cada secção abre e fecha carregando no título; o Farol lembra-se no
+   browser de quais ficaram fechadas (26 dez 2026, pedido do Marco). */
+function inFechadas() { try { return JSON.parse(localStorage.getItem('farol.inicio.fechadas') || '{}'); } catch (e) { return {}; } }
+function inSecao(titulo, sub, cor, chave, corpo) {
   var s = el('div', 'in-sec'), i = el('i'); i.style.background = cor;
   s.appendChild(i); s.appendChild(el('h3', null, titulo)); if (sub) s.appendChild(el('span', null, sub));
+  s.appendChild(el('span', 'chev', '▾'));
+  s.setAttribute('role', 'button'); s.tabIndex = 0;
+  var k = chave || titulo;
+  var aplicar = function (f) {
+    s.classList.toggle('fechada', f); s.setAttribute('aria-expanded', f ? 'false' : 'true');
+    if (corpo) corpo.classList.toggle('fechada', f);
+  };
+  aplicar(Boolean(inFechadas()[k]));
+  var mudar = function () {
+    var m = inFechadas(); m[k] = !m[k]; if (!m[k]) delete m[k];
+    try { localStorage.setItem('farol.inicio.fechadas', JSON.stringify(m)); } catch (e) {}
+    aplicar(Boolean(m[k]));
+  };
+  s.addEventListener('click', mudar);
+  s.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); mudar(); } });
   return s;
 }
 function inOrcTotais(orc) {
@@ -536,7 +563,10 @@ function inEmpresas(box, d) {
 function inEmpresa(box, id, contas, e, d) {
   var ctx = ((window.G && G.contextos) || []).filter(function (c) { return c.id === id; })[0];
   var nome = ctx ? ctx.name : 'Empresa';
-  box.appendChild(inSecao('Empresa · ' + nome, 'faturação, despesas e resultado', '#2B4A3F'));
+  var corpo = el('div', 'in-corpo');
+  box.appendChild(inSecao('Empresa · ' + nome, 'faturação, despesas e resultado', '#2B4A3F', 'empresa-' + id, corpo));
+  box.appendChild(corpo);
+  box = corpo;
   var res = e.res && !e.res.erro ? e.res : null;
   var hoje = inHoje(), ano = hoje.slice(0, 4);
   var serie = res ? (res.serie || []) : [];
