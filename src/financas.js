@@ -85,6 +85,8 @@ async function preparar() {
     /* Contas das meninas (cartão GR8, poupanças): podem sair das contas ou
        ver-se sozinhas, com o filtro «meninas». */
     await query('ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS das_meninas BOOLEAN NOT NULL DEFAULT FALSE');
+    /* De quem é a conta (pessoas do agregado), para filtrar a lista de contas. */
+    await query("ALTER TABLE fin_contas ADD COLUMN IF NOT EXISTS pessoa_ids INT[] NOT NULL DEFAULT '{}'");
     await query('ALTER TABLE fin_mov_partes ADD COLUMN IF NOT EXISTS mes_ref TEXT');
     console.log('[farol] financas: tabelas prontas.');
     /* O dinheiro que uma pessoa manda nao e uma venda: as sugestoes do modelo
@@ -113,7 +115,7 @@ function chave(s) {
 /* ---------------- dados de base ---------------- */
 async function base() {
   const [contas, cats, ctx] = await Promise.all([
-    all('SELECT id, nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, ativo, sort, nota, identificadores, empresa_id, iban, bic, titulares, das_meninas, (mapa IS NOT NULL) AS tem_mapa FROM fin_contas ORDER BY ativo DESC, sort, nome'),
+    all('SELECT id, nome, tipo, instituicao, context_id, pessoal, saldo_inicial, saldo_inicial_em, ativo, sort, nota, identificadores, empresa_id, iban, bic, titulares, das_meninas, pessoa_ids, (mapa IS NOT NULL) AS tem_mapa FROM fin_contas ORDER BY ativo DESC, sort, nome'),
     all('SELECT id, grupo, nome, natureza, fixa, context_id, ativo, sort FROM fin_categorias ORDER BY sort, grupo, nome'),
     all('SELECT id, name, parent_id FROM contexts')
   ]);
@@ -1571,7 +1573,7 @@ function instalar(app) {
   });
 
   /* ---- contas ---- */
-  const CAMPOS_CONTA = ['nome', 'tipo', 'instituicao', 'context_id', 'pessoal', 'saldo_inicial', 'saldo_inicial_em', 'ativo', 'sort', 'nota', 'identificadores', 'empresa_id', 'iban', 'bic', 'titulares', 'das_meninas'];
+  const CAMPOS_CONTA = ['nome', 'tipo', 'instituicao', 'context_id', 'pessoal', 'saldo_inicial', 'saldo_inicial_em', 'ativo', 'sort', 'nota', 'identificadores', 'empresa_id', 'iban', 'bic', 'titulares', 'das_meninas', 'pessoa_ids'];
   /* O IBAN guarda-se sem espacos e em maiusculas, e so se aceita se o
      digito de controlo (mod 97) bater certo. */
   function ibanConta(v) {

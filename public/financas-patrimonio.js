@@ -117,6 +117,23 @@ function fn_patrimonio_contas(corpo){
     h('p', { class: 'fn-nota' }, 'O saldo de uma conta com extrato vem do próprio extrato (quando traz a coluna do saldo) ou do último saldo escrito, mais os movimentos que vieram depois. Contas sem extrato — PPR, ações, dinheiro — atualizam-se com «Saldo».')]));
 }
 
+/* De quem é a conta: o que está marcado na ficha; sem marcação, pelo nome e
+   pelos titulares («Marco e Lu» = Marco e Ana Lúcia; «· Sofia» = Sofia). */
+function fnDonosConta(c){
+  if (c.pessoa_ids && c.pessoa_ids.length) return c.pessoa_ids.map(Number);
+  if (!c.pessoal) return [];
+  var txt = ((c.nome || '') + ' ' + (c.titulares || '')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  var out = [];
+  fnPessoas().forEach(function(p){
+    var nomes = String(p.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(function(x){ return x.length > 2; });
+    var primeiro = nomes[0];
+    var ok = primeiro && new RegExp('(^|[^a-z])' + primeiro + '([^a-z]|$)').test(txt);
+    if (!ok && primeiro === 'ana') ok = /(^|[^a-z])lu([^a-z]|$)/.test(txt);
+    if (ok) out.push(p.id);
+  });
+  return out;
+}
+
 /* Finanças › Contas & IBAN: todas as contas, pessoais e das empresas, com
    os dados para pagar e receber — IBAN (com «Copiar»), BIC e titulares. */
 function fn_financas_iban(corpo){
@@ -124,8 +141,16 @@ function fn_financas_iban(corpo){
   if (!todas.length) { corpo.appendChild(fnSemContas()); return; }
   var ordem = { ordem: 1, empresa: 2, poupanca: 3, investimento: 4, cartao: 5, dinheiro: 6 };
   todas.sort(function(a, b){ return (b.ativo ? 1 : 0) - (a.ativo ? 1 : 0) || (ordem[a.tipo] || 9) - (ordem[b.tipo] || 9) || a.nome.localeCompare(b.nome, 'pt'); });
+  /* Filtro por pessoa: de quem é cada conta (marcado na ficha da conta; sem
+     marcação, adivinha-se pelo nome e pelos titulares). */
+  var pessoas = fnPessoas();
+  var dono = FN.donoContas || '';
+  if (dono) todas = todas.filter(function(c){ return fnDonosConta(c).indexOf(Number(dono)) >= 0; });
+  var selDono = h('select', { class: 'fn-sel', 'aria-label': 'De quem' }, [h('option', { value: '' }, 'Todas as pessoas')].concat(pessoas.map(function(p){ return h('option', { value: p.id }, 'Contas de ' + p.name); })));
+  selDono.value = dono;
+  selDono.addEventListener('change', function(){ FN.donoContas = selDono.value; fnRender('financas'); });
   var semIban = todas.filter(function(c){ return c.ativo && !c.iban && ['ordem','empresa','poupanca'].indexOf(c.tipo) >= 0; }).length;
-  corpo.appendChild(h('div', { class: 'fn-barra' }, [h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, semIban ? semIban + ' conta' + (semIban > 1 ? 's' : '') + ' à ordem ou poupança ainda sem IBAN — usa «Editar» para o juntar.' : 'Todas as contas à ordem e poupança têm IBAN.'),
+  corpo.appendChild(h('div', { class: 'fn-barra' }, [selDono, h('span', { class: 'fn-muted', style: 'font-size:.8125rem' }, semIban ? semIban + ' conta' + (semIban > 1 ? 's' : '') + ' à ordem ou poupança ainda sem IBAN — usa «Editar» para o juntar.' : 'Todas as contas à ordem e poupança têm IBAN.'),
     h('span', { class: 'fn-esp' }),
     fnBtn('Ligações aos bancos', function(){ FN.aba.financas = 'bancos'; fnGuardar(); fnRender('financas'); }),
     fnBtn('+ Conta', function(){ fnContaJanela(); }, 'primary')]));
@@ -140,7 +165,8 @@ function fn_financas_iban(corpo){
         h('span', { style: 'font-family:var(--mono, monospace);letter-spacing:.02em' }, fnIbanBonito(c.iban)),
         h('button', { type: 'button', class: 'btn small', style: 'padding:1px 8px', onclick: function(){ fnCopiarTexto(c.iban, 'IBAN copiado.'); } }, 'Copiar')]));
       else if (['ordem','empresa','poupanca'].indexOf(c.tipo) >= 0) dados.push(h('div', { class: 'fn-muted', style: 'font-size:.75rem;margin-top:4px' }, 'Sem IBAN'));
-      var extra = [c.bic ? 'BIC ' + c.bic : null, c.titulares ? 'Titulares: ' + c.titulares : null].filter(Boolean).join(' · ');
+      var donos = fnDonosConta(c).map(function(id){ var p = pessoas.filter(function(x){ return x.id === id; })[0]; return p ? p.name : null; }).filter(Boolean);
+      var extra = [c.bic ? 'BIC ' + c.bic : null, c.titulares ? 'Titulares: ' + c.titulares : (donos.length ? 'De: ' + donos.join(', ') : null)].filter(Boolean).join(' · ');
       if (extra) dados.push(h('div', { style: 'font-size:.75rem;margin-top:2px' }, extra));
       lista.appendChild(h('div', { class: 'fn-li', style: 'align-items:flex-start;padding:10px 0' + (c.ativo ? '' : ';opacity:.55') }, [
         h('div', { class: 'g', style: 'min-width:0' }, [h('b', { style: 'font-weight:500' }, c.nome),
@@ -208,6 +234,14 @@ function fnContaJanela(c){
   var area = fnSelAreas(c ? c.context_id : '');
   var pes = h('input', { type: 'checkbox', checked: c ? c.pessoal : true });
   var men = h('input', { type: 'checkbox', checked: c ? !!c.das_meninas : false });
+  /* De quem é a conta: escolhe-se uma ou mais pessoas. */
+  var donosSel = c ? fnDonosConta(c).slice() : [];
+  var donosBox = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' });
+  fnPessoas().forEach(function(p){
+    var b = h('button', { type: 'button', class: 'btn small' + (donosSel.indexOf(p.id) >= 0 ? ' primary' : '') }, p.name);
+    b.addEventListener('click', function(){ var i = donosSel.indexOf(p.id); if (i >= 0) donosSel.splice(i, 1); else donosSel.push(p.id); b.classList.toggle('primary', donosSel.indexOf(p.id) >= 0); });
+    donosBox.appendChild(b);
+  });
   var ativo = h('input', { type: 'checkbox', checked: c ? c.ativo : true });
   var saldo = h('input', { class: 'fn-in', inputmode: 'decimal', placeholder: 'opcional' });
   var em = h('input', { class: 'fn-in', type: 'date', value: fnHoje() });
@@ -228,7 +262,7 @@ function fnContaJanela(c){
   tipo.addEventListener('change', function(){ if (tipo.value === 'empresa') pes.checked = false; });
   var bts = [{ txt: c ? 'Guardar' : 'Criar', pri: true, fn: function(){
     if (!nome.value.trim()) { fnAviso('Falta o nome.'); return false; }
-    var corpo = { nome: nome.value.trim(), tipo: tipo.value, instituicao: inst.value, context_id: area.value ? Number(area.value) : null, pessoal: pes.checked, identificadores: idents.value.trim(), empresa_id: emp.value ? Number(emp.value) : null, iban: iban.value.replace(/\s+/g, ''), bic: bic.value.trim(), titulares: tits.value.trim(), das_meninas: men.checked };
+    var corpo = { nome: nome.value.trim(), tipo: tipo.value, instituicao: inst.value, context_id: area.value ? Number(area.value) : null, pessoal: pes.checked, identificadores: idents.value.trim(), empresa_id: emp.value ? Number(emp.value) : null, iban: iban.value.replace(/\s+/g, ''), bic: bic.value.trim(), titulares: tits.value.trim(), das_meninas: men.checked, pessoa_ids: donosSel };
     if (c) corpo.ativo = ativo.checked;
     var p = c ? fnApi('/api/financas/contas/' + c.id, 'PATCH', corpo).then(function(){ return c.id; }) : fnApi('/api/financas/contas', 'POST', corpo).then(function(r){ return r.id; });
     return p.then(function(id){
@@ -247,6 +281,7 @@ function fnContaJanela(c){
     h('div', { class: 'fn-campos' }, [fnCampo('BIC / SWIFT', bic), fnCampo('Titulares', tits)]),
     h('label', { class: 'fn-check' }, [pes, 'Conta pessoal (as das empresas ficam fora do património pessoal)']),
     h('label', { class: 'fn-check' }, [men, 'Conta das meninas (pode sair ou ver-se sozinha nas Finanças)']),
+    fnCampo('De quem é a conta', donosBox),
     fnCampo('De quem é o dinheiro', emp),
     h('p', { class: 'fn-nota' }, 'Sendo de uma empresa (o cartão que ela te dá), as despesas de representação que lançares aqui ficam só registadas para apresentares — não há nada a receber, porque não saiu do teu bolso.'),
     c ? h('label', { class: 'fn-check' }, [ativo, 'Ativa']) : null,
