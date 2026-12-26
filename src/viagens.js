@@ -32,6 +32,8 @@
  *   POST   /api/viagens/:id/itens
  *   PATCH  /api/viagens/itens/:id
  *   DELETE /api/viagens/itens/:id
+ *   GET    /api/viagens/:id/sugestoes    movimentos do banco que parecem ser da viagem
+ *   POST   /api/viagens/:id/movimentos   { ligar: [ids], nao: [ids] }
  */
 const { pool, query } = require('./db');
 const google = require('./google');
@@ -119,6 +121,11 @@ function preparar() {
       ALTER TABLE viagens ADD COLUMN IF NOT EXISTS evento_dela BOOLEAN NOT NULL DEFAULT false;
       CREATE UNIQUE INDEX IF NOT EXISTS viagens_evento ON viagens (event_id) WHERE event_id IS NOT NULL;
       ALTER TABLE viagem_itens ADD COLUMN IF NOT EXISTS movimento_id INTEGER REFERENCES fin_movimentos(id) ON DELETE SET NULL;
+      CREATE TABLE IF NOT EXISTS viagem_mov_nao (
+        viagem_id    INTEGER NOT NULL REFERENCES viagens(id) ON DELETE CASCADE,
+        movimento_id INTEGER NOT NULL REFERENCES fin_movimentos(id) ON DELETE CASCADE,
+        PRIMARY KEY (viagem_id, movimento_id)
+      );
     `)).catch((e) => { pronto = null; throw e; });
   }
   return pronto;
@@ -222,6 +229,53 @@ function casar(itens, movs) {
     vi.add(i); vm.add(m); fora.push([i, m]);
   });
   return fora;
+}
+
+/* ------------------------------ sugestoes do banco ------------------------------ */
+const maisDias = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const semAcentos = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/* Um movimento ainda sem evento parece desta viagem? Devolve null (nao tem
+   nada a ver) ou { provavel, porque }. O banco lanca com 2 a 3 dias de atraso. */
+function avaliar(m, v, itens) {
+  const val = -m.valor, cat = semAcentos(m.cat), grupo = semAcentos(m.grupo), desc = semAcentos(m.descricao + ' ' + (m.titulo || ''));
+  const nos = m.data >= v.inicio && m.data <= maisDias(v.fim, 3);
+  const igual = itens.find((i) => {
+    if (i.valor == null || Math.abs(i.valor - val) > 0.005) return false;
+    if (i.tipo === 'despesa') return !i.movimento_id && i.dia && m.data >= maisDias(i.dia, -5) && m.data <= maisDias(i.dia, 10);
+    return i.tipo === 'reserva' && !i.pago && i.valor >= 50;
+  });
+  if (igual) return { provavel: true, porque: 'mesmo valor que «' + igual.titulo + '»' };
+  const nomes = semAcentos((v.destino || '') + ' ' + v.nome).split(/[^a-z0-9]+/).filter((p) => p.length >= 5 && !/^(viagem|ferias|lazer|natal|pascoa|verao|semana)$/.test(p));
+  const nome = nomes.find((p) => new RegExp('\\b' + p + '\\b').test(desc));
+  if (nome) return { provavel: true, porque: 'fala em «' + nome + '»' };
+  if (nos) {
+    const deViagem = !m.fixa && !/take-?away|ginasio|supermerc/.test(cat) &&
+      (!cat || /comida|bebida|lazer/.test(grupo) || /abastec|combust|estacion|portag|taxi|publicos|lembran|alojamento/.test(cat));
+    return { provavel: deViagem, porque: null };
+  }
+  if (m.data < v.inicio && /alojamento|viagens|voo|aviao/.test(cat)) return { provavel: false, porque: 'antes da viagem' };
+  return null;
+}
+async function sugestoes(v) {
+  const [ms, itens] = await Promise.all([
+    query(`SELECT m.id, to_char(m.data,'YYYY-MM-DD') AS data, m.descricao, m.titulo, m.valor::float AS valor,
+                  ct.nome AS conta, c.grupo, c.nome AS cat, COALESCE(c.fixa, false) AS fixa
+             FROM fin_movimentos m
+             JOIN fin_contas ct ON ct.id = m.conta_id AND ct.pessoal AND ct.empresa_id IS NULL AND NOT COALESCE(ct.das_meninas, false)
+             LEFT JOIN fin_categorias c ON c.id = COALESCE(m.categoria_id, m.ia_categoria_id)
+            WHERE m.valor < 0 AND m.event_id IS NULL AND m.par_id IS NULL AND m.project_id IS NULL AND m.repres_empresa_id IS NULL
+              AND COALESCE(c.natureza, 'despesa') = 'despesa'
+              AND m.data BETWEEN $2::date - 180 AND $3::date + 10
+              AND NOT EXISTS (SELECT 1 FROM viagem_mov_nao n WHERE n.viagem_id = $1 AND n.movimento_id = m.id)
+            ORDER BY m.data, m.id`, [v.id, v.inicio, v.fim]),
+    query(`SELECT tipo, ${DT('dia')}, titulo, valor::float AS valor, movimento_id, pago FROM viagem_itens
+            WHERE viagem_id = $1 AND tipo IN ('despesa', 'reserva')`, [v.id])
+  ]);
+  return ms.rows.map((m) => {
+    const a = avaliar(m, v, itens.rows);
+    return a && { id: m.id, data: m.data, titulo: m.titulo || m.descricao, valor: -m.valor, conta: m.conta, categoria: m.cat || null, provavel: a.provavel, porque: a.porque };
+  }).filter(Boolean);
 }
 
 /* Junta a cada viagem o seu evento e os movimentos que nao tem par escrito. */
@@ -544,6 +598,36 @@ function instalar(app, deps) {
     }
   })));
 
+  app.get('/api/viagens/:id(\\d+)/sugestoes', async (req, res) => {
+    try {
+      await preparar();
+      const v = await existe({ query }, Number(req.params.id));
+      res.json({ sugestoes: v.event_id ? await sugestoes(v) : [] });
+    } catch (e) {
+      if (e instanceof Erro) return res.status(e.codigo).json({ error: e.message });
+      console.error('[farol] viagens (sugestoes):', e.message);
+      res.status(500).json({ error: 'Não foi possível procurar os movimentos.' });
+    }
+  });
+  /* So liga os que ainda nao sao de evento nenhum. Os «nao» nao voltam a ser sugeridos. */
+  app.post('/api/viagens/:id(\\d+)/movimentos', rota('movimentos', (req) => comTransacao(async (c) => {
+    const v = await existe(c, Number(req.params.id)), b = req.body || {};
+    if (!v.event_id) throw new Erro('Põe primeiro a viagem no calendário.');
+    const r = await c.query('UPDATE fin_movimentos SET event_id = $1 WHERE id = ANY($2::int[]) AND event_id IS NULL AND valor < 0 RETURNING id, valor::float AS valor, to_char(data,\'YYYY-MM-DD\') AS data', [v.event_id, idsDe(b.ligar)]);
+    /* O movimento que paga uma reserva marca-a como paga: a despesa dela fica
+       ligada a ele, para nao contar duas vezes nem continuar por pagar. */
+    for (const m of r.rows.filter((x) => x.valor <= -50)) {
+      const re = (await c.query(`SELECT * FROM viagem_itens WHERE viagem_id = $1 AND tipo = 'reserva' AND NOT pago AND valor = $2
+                                  ORDER BY id LIMIT 1`, [v.id, -m.valor])).rows[0];
+      if (!re) continue;
+      await acertarDespesa(c, await mudar(c, 'viagem_itens', re.id, { pago: true }));
+      await c.query('UPDATE viagem_itens SET dia = $1, movimento_id = $2 WHERE reserva_id = $3', [m.data, m.id, re.id]);
+    }
+    await c.query(`INSERT INTO viagem_mov_nao (viagem_id, movimento_id) SELECT $1, m.id FROM fin_movimentos m WHERE m.id = ANY($2::int[])
+                   ON CONFLICT DO NOTHING`, [v.id, idsDe(b.nao)]);
+    return { ligados: r.rows.length };
+  })));
+
   app.post('/api/viagens/:id(\\d+)/itens', rota('item novo', (req) => comTransacao(async (c) => {
     const v = await existe(c, Number(req.params.id));
     const i = await criarItem(c, v.id, req.body || {});
@@ -574,4 +658,4 @@ function instalar(app, deps) {
   })));
 }
 
-module.exports = { instalar, doEvento, _teste: { casar, catDaViagem } };
+module.exports = { instalar, doEvento, _teste: { avaliar, casar, catDaViagem } };

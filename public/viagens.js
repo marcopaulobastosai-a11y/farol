@@ -110,6 +110,14 @@ var VG_CSS = [
   '.vg-cat{padding:9px 16px;border-top:1px solid var(--line-soft);font-size:.84rem}',
   '.vg-cat div:first-child{display:flex;justify-content:space-between;margin-bottom:5px}',
   '.vg-quem-r{font-size:.8125rem;color:var(--muted);margin-bottom:6px}',
+  '.vg-acoes{display:flex;flex-wrap:wrap;gap:8px}',
+  '.se-dlg.vg-larga{width:min(40rem,calc(100vw - 16px))}',
+  '.vg-sug{max-height:min(60vh,520px);overflow:auto;margin:0 -4px;padding:0 4px}',
+  '.se-dlg .vg-sug-l{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:center;flex-direction:row;padding:9px 0;border-top:1px solid var(--line-soft);cursor:pointer;color:var(--ink);font-weight:400}',
+  '.se-dlg .vg-sug-l input{width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:#2F7D4F}',
+  '.vg-sug-l b{display:block;font-size:.875rem;font-weight:600;overflow-wrap:anywhere}.vg-sug-l small{display:block;font-size:.75rem;color:var(--muted)}',
+  '.vg-sug-l .val{font-size:.875rem;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}',
+  '.vg-sug summary{padding:12px 0 8px;font-size:.8125rem;font-weight:600;cursor:pointer;color:var(--muted)}',
   '.vg-vazio{margin:0;padding:18px 16px;color:var(--muted);font-size:.875rem;line-height:1.5}',
   '.vg-rod{margin:0;color:var(--muted);font-size:.76rem;line-height:1.5}',
   '.vg-hoje{display:flex;align-items:center;justify-content:space-between;gap:14px;background:var(--surface);border:1px solid #F3C27A;border-radius:12px;padding:12px 16px;margin:0 0 14px}',
@@ -508,7 +516,78 @@ function vgSelect(ops, val){
   if (val != null) s.value = val;
   return s;
 }
+/* ------------------------------ os movimentos que parecem da viagem ------------------------------ */
+/* Le-se ao abrir as despesas; o aviso so aparece ate dois meses depois do
+   regresso, para uma viagem antiga nao andar sempre a pedir contas. */
+function vgLerSugestoes(v, forcar){
+  VG.sug = VG.sug || {};
+  var s = VG.sug[v.id];
+  if (!v.evento || (!forcar && s && (s.aLer || Date.now() - s.quando < 5 * 60000))) return Promise.resolve(s && s.l || []);
+  VG.sug[v.id] = { aLer: true, quando: Date.now(), l: s ? s.l : [] };
+  return apiGestao('/api/viagens/' + v.id + '/sugestoes').then(function(d){
+    VG.sug[v.id] = { quando: Date.now(), l: d.sugestoes };
+    if (!forcar) vgRender();
+    return d.sugestoes;
+  }, function(e){ VG.sug[v.id] = { quando: Date.now(), l: [] }; if (forcar) throw e; return []; });
+}
+function vgAvisoSugestoes(card, v){
+  if (!v.evento || diasAte(v.fim) < -60) return;
+  vgLerSugestoes(v);
+  var l = (VG.sug[v.id].l || []).filter(function(x){ return x.provavel; });
+  if (!l.length) return;
+  var b = el('section', 'vg-hoje'), t = el('div');
+  t.appendChild(el('b', null, l.length === 1 ? '1 movimento do banco parece ser desta viagem' : l.length + ' movimentos do banco parecem ser desta viagem'));
+  t.appendChild(el('span', null, vgEur(vgSoma(l)) + ' · confirma e liga de uma vez'));
+  b.appendChild(t); b.appendChild(vgBtn('Ver e ligar', 'btn primary', function(){ vgLigar(v, VG.sug[v.id].l); }));
+  card.appendChild(b);
+}
+function vgProcurar(v){
+  vgLerSugestoes(v, true).then(function(l){
+    if (l.length) vgLigar(v, l); else toast('Não há mais movimentos do banco por ligar nestes dias.');
+  }).catch(function(e){ toast(e.message || 'Não foi possível procurar os movimentos.'); });
+}
+function vgLigar(v, l){
+  var sim = {}, box = el('div', 'vg-sug'), ok;
+  function conta(){
+    var e = l.filter(function(x){ return sim[x.id]; });
+    var haProv = l.some(function(x){ return x.provavel; });
+    ok.textContent = e.length ? 'Ligar ' + e.length + ' · ' + vgEur(vgSoma(e)) : haProv ? 'Nenhum é da viagem' : 'Ligar';
+    ok.disabled = !e.length && !haProv;
+  }
+  function linha(x, pai){
+    var r = el('label', 'vg-sug-l'), c = el('input'), t = el('span', 'vg-t');
+    c.type = 'checkbox'; c.checked = sim[x.id] = x.provavel;
+    c.addEventListener('change', function(){ sim[x.id] = c.checked; conta(); });
+    t.appendChild(el('b', null, x.titulo));
+    t.appendChild(el('small', null, [vgCurta(x.data), x.categoria || 'sem categoria', x.conta, x.porque].filter(Boolean).join(' · ')));
+    r.appendChild(c); r.appendChild(t); r.appendChild(el('span', 'val', vgEur(x.valor)));
+    pai.appendChild(r);
+  }
+  var prov = l.filter(function(x){ return x.provavel; }), outros = l.filter(function(x){ return !x.provavel; });
+  prov.forEach(function(x){ linha(x, box); });
+  if (outros.length){
+    var d = el('details'), s = el('summary', null, 'Outros movimentos (' + outros.length + ')');
+    d.open = !prov.length; d.appendChild(s); outros.forEach(function(x){ linha(x, d); }); box.appendChild(d);
+  }
+  var dlg;
+  ok = seBotao('', 'primary', function(){
+    ok.disabled = true;
+    vgPedir('/api/viagens/' + v.id + '/movimentos', {
+      ligar: l.filter(function(x){ return sim[x.id]; }).map(function(x){ return x.id; }),
+      nao: prov.filter(function(x){ return !sim[x.id]; }).map(function(x){ return x.id; })
+    }).then(function(r){
+      dlg.close(); delete VG.sug[v.id]; vgRender();
+      toast(r.ligados ? (r.ligados === 1 ? '1 movimento ligado.' : r.ligados + ' movimentos ligados.') : 'Está bem, não volto a sugerir estes.');
+    }).catch(function(e){ ok.disabled = false; toast(e.message || 'Não foi possível ligar.'); });
+  });
+  dlg = seJanela('Movimentos de «' + v.nome + '»', prov.length ? 'Desmarca o que não for da viagem: não volta a ser sugerido.' : 'Nenhum parece ser da viagem, mas podes escolher.',
+    [box], [seBotao('Cancelar', '', function(){ dlg.close(); }), ok]);
+  dlg.classList.add('vg-larga');
+  conta();
+}
+
 function vgDespesas(card, v){
+  vgAvisoSugestoes(card, v);
   var l = vgDe(v, 'despesa'), total = vgSoma(l), h = vgHoje();
   var f = el('form', 'vg-novo');
   var iv = el('input'); iv.inputMode = 'decimal'; iv.placeholder = '0,00 €'; iv.setAttribute('aria-label', 'Valor'); iv.required = true;
@@ -565,9 +644,11 @@ function vgDespesas(card, v){
   g.appendChild(c2);
   card.appendChild(g);
   if (v.evento){
-    card.appendChild(el('p', 'vg-rod', 'Os movimentos que ligares ao evento «' + v.evento.title + '» nas Finanças aparecem aqui sozinhos. O que lanças à mão junta-se ao movimento do mesmo valor quando ele chega, e conta uma vez só.'));
-    var vm = vgBtn('Ver os movimentos nas Finanças', 'btn', function(){ vgVerMovimentos(v); }); vm.style.alignSelf = vm.style.justifySelf = 'start';
-    card.appendChild(vm);
+    card.appendChild(el('p', 'vg-rod', 'Os movimentos do banco ligados ao evento «' + v.evento.title + '» aparecem aqui sozinhos. O que lanças à mão junta-se ao movimento do mesmo valor quando ele chega, e conta uma vez só.'));
+    var vm = vgBtn('Ver os movimentos nas Finanças', 'btn', function(){ vgVerMovimentos(v); });
+    var ac = el('div', 'vg-acoes');
+    ac.appendChild(vgBtn('Procurar movimentos do banco', 'btn', function(){ vgProcurar(v); })); ac.appendChild(vm);
+    card.appendChild(ac);
   } else card.appendChild(el('p', 'vg-rod', 'Põe a viagem no calendário para juntar aqui os movimentos do banco.'));
 }
 
