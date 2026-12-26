@@ -11,8 +11,16 @@
  *   contacto  telefones que se querem a mao
  *
  * Pagar uma reserva com valor lanca a despesa (reserva_id) e desmarcar tira-a:
- * o mesmo dinheiro nunca conta duas vezes. As despesas da viagem vivem aqui e
- * NAO entram nas Financas - la chegam pelos movimentos do banco.
+ * o mesmo dinheiro nunca conta duas vezes.
+ *
+ * O EVENTO (26 dez 2026). Cada viagem tem um evento na Agenda (event_id), com
+ * quem vai: e ele que poe a viagem no calendario do Farol e no Google de cada
+ * pessoa. Mudar datas, nome ou destino num lado muda no outro.
+ *
+ * As DESPESAS ligam-se ao evento, nao a viagem: um movimento do banco ja sabia
+ * ter event_id (Financas), e a viagem le-os de la. O que se escreve a mao
+ * (dinheiro, ou o que o banco ainda nao mostra) fica nos itens; quando chega o
+ * movimento do mesmo valor, os dois casam (movimento_id) e conta-se um so.
  *
  *   GET    /api/viagens                  tudo: viagens, dias e itens
  *   POST   /api/viagens                  { nome, inicio, fim, ..., modelo }
@@ -26,6 +34,8 @@
  *   DELETE /api/viagens/itens/:id
  */
 const { pool, query } = require('./db');
+const google = require('./google');
+const financas = require('./financas');
 
 const TIPOS = ['plano', 'reserva', 'despesa', 'lista', 'contacto'];
 const ESTADOS = ['a_tratar', 'pedida', 'confirmada', 'nao_precisa'];
@@ -50,7 +60,7 @@ const MODELO = {
 let pronto = null;
 function preparar() {
   if (!pronto) {
-    pronto = query(`
+    pronto = Promise.resolve(financas.preparar()).then(() => query(`
       CREATE TABLE IF NOT EXISTS viagens (
         id           SERIAL PRIMARY KEY,
         nome         TEXT NOT NULL,
@@ -105,7 +115,11 @@ function preparar() {
       );
       CREATE INDEX IF NOT EXISTS viagem_itens_viagem ON viagem_itens (viagem_id, tipo, dia, hora);
       CREATE UNIQUE INDEX IF NOT EXISTS viagem_itens_reserva ON viagem_itens (reserva_id) WHERE reserva_id IS NOT NULL;
-    `).catch((e) => { pronto = null; throw e; });
+      ALTER TABLE viagens ADD COLUMN IF NOT EXISTS event_id INTEGER REFERENCES events(id) ON DELETE SET NULL;
+      ALTER TABLE viagens ADD COLUMN IF NOT EXISTS evento_dela BOOLEAN NOT NULL DEFAULT false;
+      CREATE UNIQUE INDEX IF NOT EXISTS viagens_evento ON viagens (event_id) WHERE event_id IS NOT NULL;
+      ALTER TABLE viagem_itens ADD COLUMN IF NOT EXISTS movimento_id INTEGER REFERENCES fin_movimentos(id) ON DELETE SET NULL;
+    `)).catch((e) => { pronto = null; throw e; });
   }
   return pronto;
 }
@@ -154,6 +168,7 @@ const CAMPOS_I = {
   categoria: (v) => txt(v, 60), referencia: (v) => txt(v, 120), quem: (v) => txt(v, 80),
   estado: (v) => (ESTADOS.indexOf(v) >= 0 ? v : 'a_tratar'),
   valor: dinheiro,
+  movimento_id: (v) => Number(v) || null,
   fixo: Boolean, pago: Boolean, feito: Boolean,
   ordem: (v) => Math.round(Number(v)) || 0
 };
@@ -166,25 +181,97 @@ function ler(campos, b) {
 /* ------------------------------ ler ------------------------------ */
 const DT = (c) => `to_char(${c}, 'YYYY-MM-DD') AS ${c}`;
 
+/* A categoria da viagem que corresponde a das Financas. */
+function catDaViagem(grupo, nome) {
+  const n = String(nome || '').toLowerCase(), g = String(grupo || '').toLowerCase();
+  if (/alojamento|hot[eé]/.test(n)) return 'Alojamento';
+  if (/voo|avi[aã]o/.test(n)) return 'Voos';
+  if (/seguro/.test(n)) return 'Seguro';
+  if (/abastec|combust|estacion|portag/.test(n)) return 'Carro e combustível';
+  if (/comida|bebida|restaura/.test(g)) return 'Refeições';
+  if (/transporte/.test(g)) return 'Transportes';
+  if (/lembran|compras|presente/.test(n)) return 'Compras';
+  if (/cultura|lazer/.test(n)) return 'Atividades';
+  return 'Outros';
+}
+
+/* Os movimentos dos eventos das viagens, menos as transferencias entre contas. */
+async function movimentosDosEventos() {
+  return (await query(
+    `SELECT m.id, m.event_id, to_char(m.data,'YYYY-MM-DD') AS data, COALESCE(m.titulo, m.descricao) AS titulo,
+            m.valor::float AS valor, c.grupo, c.nome AS cat
+       FROM fin_movimentos m
+       JOIN viagens v ON v.event_id = m.event_id
+       LEFT JOIN fin_categorias c ON c.id = m.categoria_id
+      WHERE COALESCE(c.natureza, '') NOT IN ('transferencia', 'financiamento')
+      ORDER BY m.data, m.id`)).rows;
+}
+
+/* Casar o que se escreveu a mao com o movimento que chegou do banco: o mesmo
+   valor, de 5 dias antes a 10 depois, o mais perto primeiro, um para um. */
+function casar(itens, movs) {
+  const dias = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+  const pares = [];
+  itens.forEach((i) => movs.forEach((m) => {
+    const n = i.dia ? dias(m.data, i.dia) : 99;
+    if (Math.abs(i.valor + m.valor) < 0.005 && n >= -5 && n <= 10) pares.push([Math.abs(n), i.id, m.id]);
+  }));
+  const vi = new Set(), vm = new Set(), fora = [];
+  pares.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]).forEach(([, i, m]) => {
+    if (vi.has(i) || vm.has(m)) return;
+    vi.add(i); vm.add(m); fora.push([i, m]);
+  });
+  return fora;
+}
+
+/* Junta a cada viagem o seu evento e os movimentos que nao tem par escrito. */
+async function juntarEvento(viagens) {
+  const ids = viagens.map((v) => v.event_id).filter(Boolean);
+  if (!ids.length) return;
+  const [evs, movs] = await Promise.all([
+    query(`SELECT e.id, e.title, to_char(e.day,'YYYY-MM-DD') AS day, to_char(e.ends_on,'YYYY-MM-DD') AS ends_on, e.fora_mes,
+                  ARRAY(SELECT ep.person_id FROM event_people ep WHERE ep.event_id = e.id ORDER BY ep.person_id) AS pessoas,
+                  ARRAY(SELECT eg.person_id FROM event_google eg WHERE eg.event_id = e.id ORDER BY eg.person_id) AS no_google_de
+             FROM events e WHERE e.id = ANY($1::int[])`, [ids]),
+    movimentosDosEventos()
+  ]);
+  for (const v of viagens) {
+    if (!v.event_id) continue;
+    v.evento = evs.rows.find((e) => e.id === v.event_id) || null;
+    const desp = v.itens.filter((i) => i.tipo === 'despesa');
+    const usados = new Set(desp.map((i) => i.movimento_id).filter(Boolean));
+    let livres = movs.filter((m) => m.event_id === v.event_id && !usados.has(m.id));
+    for (const [item, mov] of casar(desp.filter((i) => !i.movimento_id), livres)) {
+      await query('UPDATE viagem_itens SET movimento_id = $1 WHERE id = $2 AND movimento_id IS NULL', [mov, item]);
+      desp.find((i) => i.id === item).movimento_id = mov;
+      livres = livres.filter((m) => m.id !== mov);
+    }
+    livres.forEach((m) => v.itens.push({
+      id: -m.id, viagem_id: v.id, tipo: 'despesa', dia: m.data, titulo: m.titulo, valor: -m.valor,
+      categoria: catDaViagem(m.grupo, m.cat), pago: true, movimento_id: m.id, banco: true
+    }));
+  }
+}
+
 async function tudo() {
   await preparar();
   const [v, d, i] = await Promise.all([
     query(`SELECT id, nome, destino, ${DT('inicio')}, ${DT('fim')}, pessoas, orcamento::float AS orcamento,
-                  foto, foto_credito, notas, pontos
+                  foto, foto_credito, notas, pontos, event_id
              FROM viagens ORDER BY viagens.inicio DESC, id DESC`),
     query(`SELECT viagem_id, ${DT('dia')}, titulo, nota FROM viagem_dias ORDER BY viagem_dias.dia`),
     query(`SELECT id, viagem_id, tipo, ${DT('dia')}, hora, titulo, nota, local, url, telefone, foto, foto_credito,
                   foto_pagina, categoria, estado, referencia, valor::float AS valor, quem, ${DT('limite')},
-                  fixo, pago, feito, reserva_id, ordem
+                  fixo, pago, feito, reserva_id, movimento_id, ordem
              FROM viagem_itens
             ORDER BY viagem_itens.dia NULLS LAST, hora NULLS LAST, ordem, id`)
   ]);
-  return {
-    viagens: v.rows.map((x) => Object.assign(x, {
-      dias: d.rows.filter((y) => y.viagem_id === x.id),
-      itens: i.rows.filter((y) => y.viagem_id === x.id)
-    }))
-  };
+  const viagens = v.rows.map((x) => Object.assign(x, {
+    dias: d.rows.filter((y) => y.viagem_id === x.id),
+    itens: i.rows.filter((y) => y.viagem_id === x.id)
+  }));
+  await juntarEvento(viagens);
+  return { viagens };
 }
 
 /* ------------------------------ gravar ------------------------------ */
@@ -265,12 +352,85 @@ async function criarViagem(c, b) {
 }
 
 async function existe(c, id) {
-  const r = await c.query(`SELECT id, ${DT('inicio')}, ${DT('fim')} FROM viagens WHERE id = $1`, [id]);
+  const r = await c.query(`SELECT id, nome, destino, event_id, ${DT('inicio')}, ${DT('fim')} FROM viagens WHERE id = $1`, [id]);
   if (!r.rows.length) throw new Erro('Essa viagem já não existe.', 404);
   return r.rows[0];
 }
 function dentro(v, d) {
   if (!d || d < v.inicio || d > v.fim) throw new Erro('Esse dia não é desta viagem.');
+}
+
+/* ------------------------------ o evento ------------------------------ */
+const idsDe = (l) => [...new Set((Array.isArray(l) ? l : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+
+async function pessoasNoEvento(c, eventId, lista) {
+  await c.query('DELETE FROM event_people WHERE event_id = $1', [eventId]);
+  await c.query(`INSERT INTO event_people (event_id, person_id) SELECT $1, p.id FROM people p WHERE p.id = ANY($2::int[])
+                 ON CONFLICT DO NOTHING`, [eventId, idsDe(lista)]);
+}
+/* Um evento de dia inteiro, da partida ao regresso, na area das viagens,
+   marcado para juntar as despesas nas Financas e para ir para o Google. */
+async function criarEvento(c, viagemId, pessoas) {
+  const v = (await c.query(`SELECT nome, destino, ${DT('inicio')}, ${DT('fim')} FROM viagens WHERE id = $1`, [viagemId])).rows[0];
+  const ctx = (await c.query("SELECT id FROM contexts WHERE name ILIKE 'viagens%' ORDER BY id LIMIT 1")).rows[0];
+  const e = await inserir(c, 'events', {
+    day: v.inicio, ends_on: v.fim > v.inicio ? v.fim : null, title: v.nome, location: v.destino,
+    calendar: 'areas', context_id: ctx ? ctx.id : null, origin: 'real', sort: 0, financas: true, no_google: true
+  });
+  await pessoasNoEvento(c, e.id, pessoas);
+  await c.query('UPDATE viagens SET event_id = $1, evento_dela = true WHERE id = $2', [e.id, viagemId]);
+  return e.id;
+}
+/* Ligar a um evento que ja esta na Agenda: fica como esta, so passa a juntar
+   as despesas. */
+async function ligarEvento(c, viagemId, eventId) {
+  const r = await c.query("UPDATE events SET financas = true WHERE id = $1 AND origin = 'real' RETURNING id", [eventId]);
+  if (!r.rows.length) throw new Erro('Esse evento já não existe.', 404);
+  const o = await c.query('SELECT nome FROM viagens WHERE event_id = $1 AND id <> $2', [eventId, viagemId]);
+  if (o.rows.length) throw new Erro('Esse evento já é da viagem «' + o.rows[0].nome + '».', 409);
+  await c.query('UPDATE viagens SET event_id = $1, evento_dela = false WHERE id = $2', [eventId, viagemId]);
+  return eventId;
+}
+/* A viagem mudou: o evento acompanha so no que mudou. O nome e o local so
+   seguem se ainda eram iguais, para nao apagar o que se escreveu no evento. */
+async function acertarEvento(c, antes, depois, pessoas) {
+  const e = (await c.query('SELECT title, location FROM events WHERE id = $1', [antes.event_id])).rows[0];
+  if (!e) return null;
+  const o = {};
+  if (antes.inicio !== depois.inicio || antes.fim !== depois.fim) {
+    o.day = depois.inicio; o.ends_on = depois.fim > depois.inicio ? depois.fim : null;
+  }
+  if (antes.nome !== depois.nome && e.title === antes.nome) o.title = depois.nome;
+  if (antes.destino !== depois.destino && (e.location || null) === (antes.destino || null)) o.location = depois.destino;
+  const ks = Object.keys(o);
+  if (ks.length) {
+    await c.query(`UPDATE events SET ${ks.map((k, n) => k + ' = $' + (n + 1)).join(', ')} WHERE id = $${ks.length + 1}`,
+      ks.map((k) => o[k]).concat(antes.event_id));
+  }
+  if (pessoas) await pessoasNoEvento(c, antes.event_id, pessoas);
+  return ks.length || pessoas ? antes.event_id : null;
+}
+/* O outro sentido: mexeu-se no evento, na Agenda. */
+async function doEvento(eventId, antes) {
+  await preparar();
+  const e = (await query(`SELECT title, location, ${DT('day')}, ${DT('ends_on')} FROM events WHERE id = $1`, [eventId])).rows[0];
+  const v = (await query('SELECT id, nome, destino FROM viagens WHERE event_id = $1', [eventId])).rows[0];
+  if (!e || !v || !antes) return;
+  const o = {};
+  if (e.day !== antes.day || e.ends_on !== antes.ends_on) { o.inicio = e.day; o.fim = e.ends_on || e.day; }
+  if (e.title !== antes.title && antes.title === v.nome) o.nome = e.title;
+  if (e.location !== antes.location && (antes.location || null) === (v.destino || null)) o.destino = e.location;
+  if (Object.keys(o).length) await mudar({ query }, 'viagens', v.id, o);
+}
+/* Depois de gravar: as copias no Google e a linha para a Agenda do ecra. Um
+   Google em baixo nao impede de gravar a viagem. */
+let linhaDoEvento = async () => null;
+async function mostrarEvento(id) {
+  if (!id) return {};
+  let g;
+  try { g = await google.espelhar(id); }
+  catch (e) { g = { copiados: [], sem_licenca: [], falhas: [e.message] }; }
+  return { evento: await linhaDoEvento(id), google: g };
 }
 
 /* ------------------------------ rotas ------------------------------ */
@@ -288,10 +448,16 @@ function rota(nome, fn) {
   };
 }
 
-function instalar(app) {
+function instalar(app, deps) {
+  if (deps && deps.linhaDoEvento) linhaDoEvento = deps.linhaDoEvento;
   app.get('/api/viagens', rota('ler', async () => {}));
 
-  app.post('/api/viagens', rota('criar', (req) => comTransacao(async (c) => {
+  const comEvento = (fn) => async (req) => {
+    const r = await comTransacao((c) => fn(req, c));
+    return Object.assign({ id: r.id }, await mostrarEvento(r.evento));
+  };
+
+  app.post('/api/viagens', rota('criar', comEvento(async (req, c) => {
     const b = req.body || {};
     const v = await criarViagem(c, b);
     if (b.modelo) {
@@ -299,10 +465,11 @@ function instalar(app) {
       for (const [cat, titulo] of MODELO.reserva) await criarItem(c, v.id, { tipo: 'reserva', categoria: cat, titulo, ordem: n++ });
       for (const [cat, titulo] of MODELO.lista) await criarItem(c, v.id, { tipo: 'lista', categoria: cat, titulo, ordem: n++ });
     }
-    return { id: v.id };
+    const ev = Number(b.event_id) ? await ligarEvento(c, v.id, Number(b.event_id)) : await criarEvento(c, v.id, b.person_ids);
+    return { id: v.id, evento: ev };
   })));
 
-  app.post('/api/viagens/importar', rota('importar', (req) => comTransacao(async (c) => {
+  app.post('/api/viagens/importar', rota('importar', comEvento(async (req, c) => {
     const b = req.body || {};
     const ja = await c.query('SELECT id FROM viagens WHERE lower(nome) = lower($1) AND inicio = $2',
       [txt(b.nome, 160), data(b.inicio)]);
@@ -317,18 +484,36 @@ function instalar(app) {
     for (const i of (Array.isArray(b.itens) ? b.itens : []).slice(0, 500)) {
       await criarItem(c, v.id, Object.assign({ ordem: n++ }, i));
     }
-    return { id: v.id };
+    const ev = Number(b.event_id) ? await ligarEvento(c, v.id, Number(b.event_id)) : await criarEvento(c, v.id, b.person_ids);
+    return { id: v.id, evento: ev };
   })));
 
-  app.patch('/api/viagens/:id(\\d+)', rota('mudar', (req) => comTransacao(async (c) => {
+  app.patch('/api/viagens/:id(\\d+)', rota('mudar', comEvento(async (req, c) => {
+    const b = req.body || {};
     const v = await existe(c, Number(req.params.id));
-    const o = ler(CAMPOS_V, req.body || {});
+    const o = ler(CAMPOS_V, b);
     if ((o.fim || v.fim) < (o.inicio || v.inicio)) throw new Erro('O regresso não pode ser antes da partida.');
-    await mudar(c, 'viagens', v.id, o);
+    if (Object.keys(o).length) await mudar(c, 'viagens', v.id, o);
+    let ev = null;
+    if (v.event_id) {
+      ev = await acertarEvento(c, v, Object.assign({}, v, o), b.person_ids !== undefined ? b.person_ids : null);
+    } else if (Number(b.event_id)) ev = await ligarEvento(c, v.id, Number(b.event_id));
+    else if (b.event_id === 'novo') ev = await criarEvento(c, v.id, b.person_ids);
+    return { evento: ev };
   })));
 
+  /* O evento que nasceu com a viagem sai com ela, a nao ser que ja tenha
+     movimentos do banco: esses continuam a precisar dele. */
   app.delete('/api/viagens/:id(\\d+)', rota('apagar', async (req) => {
-    await query('DELETE FROM viagens WHERE id = $1', [Number(req.params.id)]);
+    const id = Number(req.params.id);
+    const v = (await query('SELECT event_id, evento_dela FROM viagens WHERE id = $1', [id])).rows[0];
+    if (!v) return {};
+    await query('DELETE FROM viagens WHERE id = $1', [id]);
+    if (!v.event_id || !v.evento_dela) return {};
+    if ((await query('SELECT 1 FROM fin_movimentos WHERE event_id = $1 LIMIT 1', [v.event_id])).rows.length) return {};
+    await google.apagarCopias(v.event_id).catch((e) => console.warn('[farol] copias Google:', e.message));
+    await query('DELETE FROM events WHERE id = $1', [v.event_id]);
+    return { evento_apagado: v.event_id };
   }));
 
   app.put('/api/viagens/:id(\\d+)/dias/:dia', rota('dia', (req) => comTransacao(async (c) => {
@@ -389,4 +574,4 @@ function instalar(app) {
   })));
 }
 
-module.exports = { instalar };
+module.exports = { instalar, doEvento, _teste: { casar, catDaViagem } };

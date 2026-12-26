@@ -790,6 +790,8 @@ async function linhaDoEvento(id) {
        FROM events e WHERE e.id = $1`, [id]))[0] || null;
 }
 
+const viagens = require('./viagens');
+
 app.post('/api/gestao/eventos', async (req, res) => {
   const b = req.body || {};
   const title = String(b.title || '').trim();
@@ -854,6 +856,8 @@ app.patch('/api/gestao/eventos/:id', async (req, res) => {
   if (ex.erro) return res.status(400).json({ error: ex.erro });
   ex.campos.forEach(([c, v]) => por(c, v));
   try {
+    const antes = (await all(`SELECT title, location, to_char(day,'YYYY-MM-DD') AS day, to_char(ends_on,'YYYY-MM-DD') AS ends_on
+                                FROM events WHERE id = $1`, [id]))[0];
     if (campos.length) {
       valores.push(id);
       const rows = await all(
@@ -872,6 +876,8 @@ app.patch('/api/gestao/eventos/:id', async (req, res) => {
           [id, pid]);
       }
     }
+    /* Se e o evento de uma viagem, as datas dela acompanham. */
+    await viagens.doEvento(id, antes).catch((err) => console.warn('[farol] viagem do evento:', err.message));
     const g = await espelharSemRebentar(id);
     res.json({ ok: true, id, google: g, evento: await linhaDoEvento(id) });
   } catch (err) {
@@ -949,7 +955,7 @@ require('./presentes').instalar(app, { tarefas });
 /* Curiosidades: Transversal > Curiosidades (12 dez 2026), links e sitios para ver mais tarde. */
 require('./curiosidades').instalar(app);
 /* Viagens: Viagens e lazer > Viagens (25 dez 2026), roteiro, reservas, despesas e listas. */
-require('./viagens').instalar(app);
+viagens.instalar(app, { linhaDoEvento });
 
 // Entrada do OneDrive: o rasto da rotina que esvazia a pasta 00_Entrada.
 require('./onedrive').instalar(app, { tarefas });

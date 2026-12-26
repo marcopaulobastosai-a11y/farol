@@ -92,6 +92,7 @@ var VG_CSS = [
   '.vg-cx > header + .vg-l{border-top:0}',
   '.vg-l .vg-t{flex:1 1 auto}',
   '.vg-l .vg-mais{margin-top:0}',
+  '.vg-cal{font:inherit;font-size:.82rem;font-weight:600;color:#fff;background:none;border:0;padding:8px 0 0;min-height:36px;cursor:pointer;text-align:left;text-decoration:underline;text-underline-offset:3px}',
   '.vg-l .val{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:.92rem}',
   '.vg-l .vg-v{flex:none;margin:-6px -4px -6px -12px}',
   '.vg-l.feito .vg-t b{text-decoration:line-through;opacity:.55}',
@@ -108,6 +109,7 @@ var VG_CSS = [
   '.vg-dois{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}',
   '.vg-cat{padding:9px 16px;border-top:1px solid var(--line-soft);font-size:.84rem}',
   '.vg-cat div:first-child{display:flex;justify-content:space-between;margin-bottom:5px}',
+  '.vg-quem-r{font-size:.8125rem;color:var(--muted);margin-bottom:6px}',
   '.vg-vazio{margin:0;padding:18px 16px;color:var(--muted);font-size:.875rem;line-height:1.5}',
   '.vg-rod{margin:0;color:var(--muted);font-size:.76rem;line-height:1.5}',
   '.vg-hoje{display:flex;align-items:center;justify-content:space-between;gap:14px;background:var(--surface);border:1px solid #F3C27A;border-radius:12px;padding:12px 16px;margin:0 0 14px}',
@@ -163,10 +165,33 @@ function vgDiaInicial(){
 /* ------------------------------ os dados ------------------------------ */
 function vgAceitar(d){
   VG.d = d; VG.erro = null;
+  vgEventoNoEcra(d);
   if (d.id) { VG.id = d.id; vgDiaInicial(); }
   vgEscolher();
   vgAviso();
   vgRender();
+}
+/* O evento da viagem mudou no servidor: a Agenda do ecra fica igual. */
+function vgEventoNoEcra(d){
+  var sai = d.evento_apagado || (d.evento && d.evento.id);
+  if (!sai || !window.D) return;
+  D.events = (D.events || []).filter(function(x){ return x.id !== sai; }).concat(d.evento ? [d.evento] : []);
+  D.events.sort(function(x, y){ return x.day < y.day ? -1 : x.day > y.day ? 1 : String(x.at || '').localeCompare(String(y.at || '')); });
+  if (typeof renderAll === 'function') { try { renderAll(); } catch (e) { console.error('[farol] viagens agenda', e); } }
+}
+function vgNomes(ids){
+  var ps = typeof evjPessoas === 'function' ? evjPessoas() : [];
+  var l = (ids || []).map(function(id){ var p = ps.filter(function(x){ return x.id === id; })[0]; return p ? p.name : null; }).filter(Boolean);
+  return l.length > 1 ? l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1] : l[0] || '';
+}
+function vgAbrirEvento(v){
+  if (typeof evAbrirId === 'function') evAbrirId(v.evento.id);
+}
+/* Os movimentos do evento, nas Financas. */
+function vgVerMovimentos(v){
+  if (!window.FN) return;
+  FN.aba.financas = 'movimentos'; FN.mov.evento = String(v.evento.id); FN.mov.eventoNome = v.evento.title; FN.mov.periodo = 'tudo'; FN.mov.estado = '';
+  show('financas'); if (window.fnRender) fnRender('financas');
 }
 function vgCarregar(){
   if (VG.aLer) return;
@@ -284,6 +309,9 @@ function vgCapa(card, v){
   t.appendChild(el('h2', null, v.nome));
   t.appendChild(el('p', null, vgSemana(v.inicio) + ' ' + vgCurta(v.inicio) + ' → ' + vgSemana(v.fim) + ' ' + vgCurta(v.fim) + ' ' + v.fim.slice(0, 4) +
     (v.destino ? ' · ' + v.destino : '') + ' · ' + v.pessoas + (v.pessoas === 1 ? ' pessoa' : ' pessoas')));
+  var nomes = v.evento ? vgNomes(v.evento.pessoas) : '';
+  t.appendChild(vgBtn(v.evento ? 'No calendário' + (nomes ? ' de ' + nomes : ', sem pessoas') + ' →' : 'Pôr no calendário →', 'vg-cal',
+    function(){ if (v.evento) vgAbrirEvento(v); else vgEditarViagem(v, true); }));
   d.appendChild(t);
   var l = el('div', 'vg-lado');
   l.appendChild(el('span', 'vg-falta', vgFalta(v)));
@@ -504,9 +532,9 @@ function vgDespesas(card, v){
   if (!l.length) c1.appendChild(el('p', 'vg-vazio', 'Ainda nada. O que fores pagando entra aqui em cima.'));
   l.slice().sort(function(a, b){ return (b.dia || '') < (a.dia || '') ? -1 : (b.dia || '') > (a.dia || '') ? 1 : b.id - a.id; }).forEach(function(i){
     var r = el('div', 'vg-l');
-    r.appendChild(vgTexto(i, [i.dia ? vgCurta(i.dia) : null, i.categoria, i.quem ? 'pagou ' + i.quem : null, i.reserva_id ? 'da reserva' : null].filter(Boolean).join(' · ')));
+    r.appendChild(vgTexto(i, [i.dia ? vgCurta(i.dia) : null, i.categoria, i.quem ? 'pagou ' + i.quem : null, i.reserva_id ? 'da reserva' : null, i.movimento_id ? 'no banco' : null].filter(Boolean).join(' · ')));
     r.appendChild(el('span', 'val', vgEur(i.valor)));
-    if (i.reserva_id) { var e = el('span', 'vg-mais'); e.setAttribute('aria-hidden', 'true'); r.appendChild(e); }
+    if (i.reserva_id || i.banco) { var e = el('span', 'vg-mais'); e.setAttribute('aria-hidden', 'true'); r.appendChild(e); }
     else r.appendChild(vgPontos(v, i));
     c1.appendChild(r);
   });
@@ -536,7 +564,11 @@ function vgDespesas(card, v){
   Object.keys(cats).sort(function(a, b){ return cats[b] - cats[a]; }).forEach(function(k){ lin(k, vgEur(cats[k]), total ? cats[k] / total * 100 : 0); });
   g.appendChild(c2);
   card.appendChild(g);
-  card.appendChild(el('p', 'vg-rod', 'Estas despesas são só da viagem e não entram nas Finanças, onde os pagamentos já chegam pelo banco.'));
+  if (v.evento){
+    card.appendChild(el('p', 'vg-rod', 'Os movimentos que ligares ao evento «' + v.evento.title + '» nas Finanças aparecem aqui sozinhos. O que lanças à mão junta-se ao movimento do mesmo valor quando ele chega, e conta uma vez só.'));
+    var vm = vgBtn('Ver os movimentos nas Finanças', 'btn', function(){ vgVerMovimentos(v); }); vm.style.alignSelf = vm.style.justifySelf = 'start';
+    card.appendChild(vm);
+  } else card.appendChild(el('p', 'vg-rod', 'Põe a viagem no calendário para juntar aqui os movimentos do banco.'));
 }
 
 /* ------------------------------ Listas e contactos ------------------------------ */
@@ -667,7 +699,35 @@ function vgTrocar(v, d){
     return vgPedir('/api/viagens/' + v.id + '/trocar', { a: d, b: s.input.value });
   });
 }
-function vgEditarViagem(v){
+/* Quem vai: os mesmos botoes da janela do evento. */
+function vgQuemVai(ids, mudou){
+  if (typeof evjEstilo === 'function') evjEstilo();
+  var w = el('div', 'vg-quem'), quem = {}, box = el('div', 'evj-pes');
+  (ids || []).forEach(function(id){ quem[id] = true; });
+  w.appendChild(el('div', 'vg-quem-r', 'Quem vai (fica no calendário de cada um)'));
+  evjPessoas().forEach(function(p){
+    var b = vgBtn(null, quem[p.id] ? 'on' : '', function(){
+      quem[p.id] = !quem[p.id];
+      b.classList.toggle('on', quem[p.id]); b.setAttribute('aria-pressed', quem[p.id] ? 'true' : 'false');
+      mudou(w.ids().length);
+    });
+    var av = el('span', 'evj-av', p.initials || (p.name || '?').slice(0, 1)); av.style.background = p.color || 'var(--accent)';
+    b.appendChild(av); b.appendChild(document.createTextNode(p.name));
+    b.setAttribute('aria-pressed', quem[p.id] ? 'true' : 'false');
+    box.appendChild(b);
+  });
+  w.appendChild(box);
+  w.ids = function(){ return Object.keys(quem).filter(function(k){ return quem[k]; }).map(Number); };
+  return w;
+}
+/* Os eventos da Agenda que apanham estas datas e ainda nao sao de uma viagem. */
+function vgEventosLivres(v){
+  var seus = {}; ((VG.d && VG.d.viagens) || []).forEach(function(x){ if (x.event_id) seus[x.event_id] = true; });
+  return ((window.D && D.events) || []).filter(function(e){
+    return e.origin === 'real' && !e.repete && !e.nao_util && !seus[e.id] && e.ends_on && e.day <= v.fim && e.ends_on >= v.inicio;
+  }).map(function(e){ return [String(e.id), 'Ligar a «' + e.title + '»']; });
+}
+function vgEditarViagem(v, porNoCalendario){
   var novo = !v; v = v || { pessoas: 2 };
   var c = {
     nome: seCampo('Nome', 'text', v.nome), destino: seCampo('Destino', 'text', v.destino),
@@ -675,14 +735,21 @@ function vgEditarViagem(v){
     pessoas: seCampo('Pessoas', 'number', v.pessoas), orcamento: seCampo('Orçamento (€)', 'number', v.orcamento),
     foto: seCampo('Fotografia da capa (endereço da imagem)', 'url', v.foto), notas: seCampo('Notas', 'textarea', v.notas)
   };
+  var quem = vgQuemVai(v.evento ? v.evento.pessoas : [], function(n){ if (n) c.pessoas.input.value = n; });
+  var sEv = !novo && !v.evento ? seCampo('Evento no calendário', 'select', porNoCalendario ? 'novo' : '',
+    [['', 'Sem evento'], ['novo', 'Criar um evento novo']].concat(vgEventosLivres(v))) : null;
   vgJanela(novo ? 'Nova viagem' : 'Editar a viagem', novo ? 'Começa com as reservas do costume (voos, hotel, carro, seguro…) e as listas da mala e dos documentos.' : null,
-    [c.nome, c.destino, vgPar(c.inicio, c.fim), vgPar(c.pessoas, c.orcamento), c.foto, c.notas], function(){
+    [c.nome, c.destino, vgPar(c.inicio, c.fim), quem].concat(sEv ? [sEv] : [], [vgPar(c.pessoas, c.orcamento), c.foto, c.notas]), function(){
       var o = {};
       Object.keys(c).forEach(function(k){ o[k] = c[k].input.value; });
       if (!novo && (o.foto || '') !== (v.foto || '')) o.foto_credito = '';
-      if (novo) { o.modelo = true; VG.pag = 'reservas'; return vgPedir('/api/viagens', o); }
-      return vgPedir('/api/viagens/' + v.id, o, 'PATCH');
-    }, novo ? null : { pergunta: 'Apagar a viagem «' + v.nome + '» com o roteiro, as reservas e as despesas?', fn: function(){ return vgPedir('/api/viagens/' + v.id, {}, 'DELETE'); } });
+      var ids = quem.ids();
+      if (novo || (v.evento && ids.join() !== (v.evento.pessoas || []).slice().sort(function(a, b){ return a - b; }).join())) o.person_ids = ids;
+      if (sEv && sEv.input.value) { o.event_id = sEv.input.value; o.person_ids = ids; }
+      function dizer(d){ if (d.google && typeof evjGoogleTxt === 'function') { var t = evjGoogleTxt(d.google); if (t) setTimeout(function(){ toast('Viagem no calendário.' + t); }, 50); } return d; }
+      if (novo) { o.modelo = true; VG.pag = 'reservas'; return vgPedir('/api/viagens', o).then(dizer); }
+      return vgPedir('/api/viagens/' + v.id, o, 'PATCH').then(dizer);
+    }, novo ? null : { pergunta: 'Apagar a viagem «' + v.nome + '» com o roteiro, as reservas e as despesas?\n\nO evento criado com ela também sai do calendário, a não ser que já tenha movimentos do banco.', fn: function(){ return vgPedir('/api/viagens/' + v.id, {}, 'DELETE'); } });
 }
 
 /* ------------------------------ o aviso no Hoje ------------------------------ */
@@ -713,6 +780,12 @@ function vgAbrir(){
   window.scrollTo({ top: 0 });
 }
 window.vgAbrir = vgAbrir;
+/* Para a janela do evento: de que viagem e, se for de alguma. */
+window.vgDoEvento = function(id, fn){
+  var v = ((VG.d && VG.d.viagens) || []).filter(function(x){ return x.event_id === id; })[0];
+  if (v) fn(v);
+};
+window.vgIrPara = function(id){ VG.id = id; VG.pag = 'roteiro'; vgDiaInicial(); vgAbrir(); };
 
 /* ------------------------------ o embrulho ------------------------------ */
 function vgSeparador(bar, a, ativo){

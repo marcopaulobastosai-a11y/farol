@@ -442,6 +442,16 @@ function evJanela(ev, opts){
   cRep.checked = e.repete === 'anual';
   cNU.checked = Boolean(e.nao_util);
   cFin.checked = Boolean(e.financas);
+  /* O evento de uma viagem: abre-se dali. */
+  if (!novo && e.id && window.vgDoEvento) {
+    var dV = el('div', 'evj-dica'); sQ.appendChild(dV);
+    vgDoEvento(e.id, function(vg){
+      dV.appendChild(document.createTextNode('É a viagem «' + vg.nome + '»: as datas mudam nos dois lados. '));
+      var av = el('a', null, 'Abrir a viagem'); av.href = '#';
+      av.addEventListener('click', function(ev){ ev.preventDefault(); evjFechar(); vgIrPara(vg.id); });
+      dV.appendChild(av);
+    });
+  }
   /* O apanhado do que ja esta ligado a este evento. */
   if (!novo && e.id) {
     var dFin = el('div', 'evj-dica');
@@ -622,6 +632,7 @@ function evJanela(ev, opts){
         evjFechar();
         toast('Evento apagado.');
         renderAll();
+        if (window.vgDoEvento) vgDoEvento(e.id, function(){ vgCarregar(); });
       }).catch(function(er){ erro.textContent = er.message || 'Não deu para apagar.'; });
     });
     ac.appendChild(bX);
@@ -748,6 +759,7 @@ function evJanela(ev, opts){
       evjFechar();
       toast((novo ? 'Marcado para ' : 'Gravado: ') + tfDataTxt(res.ev.day, res.ev.at) + '.' + (res.falhou ? ' ' + res.falhou : '') + evjGoogleTxt(res.google));
       renderAll();
+      if (window.vgDoEvento) vgDoEvento(res.ev.id, function(){ vgCarregar(); });
     }).catch(function(er){
       bOk.disabled = false;
       erro.textContent = (er && er.message) || 'Não deu para gravar.';
