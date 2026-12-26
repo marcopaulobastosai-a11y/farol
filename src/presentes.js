@@ -383,6 +383,21 @@ function instalar(app, opcoes) {
 
   /* A compra no banco: saidas com o mesmo valor nos ultimos 120 dias que
      ainda nao estao ligadas a outro presente. */
+  /* Os presentes pagos por um movimento (para o detalhe do movimento). */
+  app.get('/api/presentes/do-movimento/:id(\\d+)', async (req, res) => {
+    try {
+      const ps = await all(
+        `SELECT p.id, p.titulo, p.preco::float AS preco, p.estado, p.de_quem, p.ocasiao_id, o.nome AS ocasiao,
+                d.id AS destinatario_id, d.nome AS destinatario
+           FROM presentes p LEFT JOIN presentes_destinatarios d ON d.id = p.destinatario_id
+           LEFT JOIN presentes_ocasioes o ON o.id = p.ocasiao_id
+          WHERE p.movimento_id = $1 ORDER BY p.id`, [id(req)]);
+      const ds = await all('SELECT id, nome FROM presentes_destinatarios ORDER BY lower(nome)');
+      const os = await all("SELECT id, nome, to_char(data,'YYYY-MM-DD') AS data FROM presentes_ocasioes ORDER BY data DESC NULLS LAST, id DESC");
+      res.json({ presentes: ps, destinatarios: ds, ocasioes: os });
+    } catch (err) { falha(res, err, 'presentes do movimento'); }
+  });
+
   app.get('/api/presentes/:id(\\d+)/movimentos', async (req, res) => {
     try {
       const p = (await all('SELECT id, preco::float AS preco, titulo FROM presentes WHERE id = $1', [id(req)]))[0];

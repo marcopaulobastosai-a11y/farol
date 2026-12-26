@@ -1247,6 +1247,65 @@ function fnReembolsoCACriar(es){
     }, function(){ if (typeof tfAbrir === 'function') tfAbrir(tid); });
   });
 }
+/* Presentes pagos por este movimento: ver e acrescentar (para quem, o quê,
+   quanto). Entra logo nos Presentes da ocasião escolhida. */
+function fnMovPresentes(m){
+  var caixa = h('div', { class: 'fn-campo' }, [h('span', null, 'Presentes')]);
+  var lista = h('div', { style: 'display:flex;flex-direction:column;gap:4px;margin:2px 0 6px' });
+  var form = h('div', { style: 'display:none;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:6px' });
+  var dados = null;
+  var ler = function(){
+    lista.innerHTML = '';
+    apiGestao('/api/presentes/do-movimento/' + m.id).then(function(r){
+      dados = r;
+      var ps = r.presentes || [];
+      if (!ps.length) lista.appendChild(h('small', { class: 'fn-muted' }, 'Não está ligado a nenhum presente.'));
+      ps.forEach(function(x){
+        lista.appendChild(h('div', { style: 'display:flex;justify-content:space-between;gap:8px;font-size:.8125rem' }, [
+          h('span', null, ['🎁 ', h('b', null, x.destinatario || '—'), ' · ' + x.titulo + (x.ocasiao ? ' · ' + x.ocasiao : '') + (x.de_quem ? ' · de ' + x.de_quem : '')]),
+          h('span', null, x.preco != null ? fnEur(x.preco) : '')]));
+      });
+      var soma = ps.reduce(function(t, x){ return t + (x.preco || 0); }, 0);
+      if (ps.length) lista.appendChild(h('small', { class: 'fn-muted' }, 'Somam ' + fnEur(soma) + ' de ' + fnEur(Math.abs(m.valor)) + '.'));
+    }, function(){ lista.appendChild(h('small', { class: 'fn-muted' }, 'Não foi possível ler os presentes.')); });
+  };
+  var abrir = function(){
+    if (!dados) return;
+    form.innerHTML = ''; form.style.display = 'flex';
+    var ps = dados.presentes || [];
+    var resto = Math.max(0, Math.round((Math.abs(m.valor) - ps.reduce(function(t, x){ return t + (x.preco || 0); }, 0)) * 100) / 100);
+    var sD = h('select', { class: 'fn-in' }, [h('option', { value: '' }, '— para quem —')].concat((dados.destinatarios || []).map(function(d){ return h('option', { value: d.id }, d.nome); })));
+    sD.appendChild(h('option', { value: 'novo' }, '+ Pessoa nova…'));
+    var iNovo = h('input', { class: 'fn-in', placeholder: 'Nome da pessoa nova', style: 'display:none' });
+    sD.addEventListener('change', function(){ iNovo.style.display = sD.value === 'novo' ? '' : 'none'; });
+    var iT = h('input', { class: 'fn-in', placeholder: 'O que é (ex.: Bilhetes para o espetáculo Candlelight)', value: (m.titulo || '').replace(/^Presentes? de Natal\s*—\s*/i, '') });
+    var iV = h('input', { class: 'fn-in', inputmode: 'decimal', value: String(resto).replace('.', ','), style: 'max-width:120px' });
+    var iDe = h('input', { class: 'fn-in', placeholder: 'De quem (ex.: Marco e Lu)', value: 'Marco e Lu' });
+    var sO = h('select', { class: 'fn-in' }, [h('option', { value: '' }, '— sem ocasião —')].concat((dados.ocasioes || []).map(function(o){ return h('option', { value: o.id }, o.nome); })));
+    var perto = (dados.ocasioes || []).filter(function(o){ return o.data && Math.abs(new Date(o.data) - new Date(m.data)) < 45 * 864e5; })[0];
+    if (perto) sO.value = perto.id;
+    form.appendChild(h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, [sD, iNovo, sO]));
+    form.appendChild(iT);
+    form.appendChild(h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, [iV, iDe]));
+    form.appendChild(h('div', { style: 'display:flex;gap:6px' }, [
+      fnBtn('Juntar ao presente', function(){
+        var corpo = { titulo: iT.value.trim(), preco: Number(String(iV.value).replace(/\s/g, '').replace(',', '.')) || null, de_quem: iDe.value.trim(),
+          estado: 'entregue', movimento_id: m.id, ocasiao_id: sO.value ? Number(sO.value) : null };
+        if (sD.value === 'novo') { if (!iNovo.value.trim()) return fnErro(new Error('Escreve o nome da pessoa.')); corpo.destinatario_nome = iNovo.value.trim(); }
+        else if (sD.value) corpo.destinatario_id = Number(sD.value);
+        else return fnErro(new Error('Escolhe para quem é.'));
+        if (!corpo.titulo) return fnErro(new Error('Escreve o que é o presente.'));
+        apiGestao('/api/presentes', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) })
+          .then(function(){ form.style.display = 'none'; ler(); if (typeof toast === 'function') toast('Presente guardado.'); }, fnErro);
+      }, 'small primary'),
+      fnBtn('Cancelar', function(){ form.style.display = 'none'; }, 'small')]));
+  };
+  caixa.appendChild(lista);
+  caixa.appendChild(form);
+  caixa.appendChild(h('div', null, [fnBtn('+ Juntar a um presente…', abrir, 'small')]));
+  ler();
+  return caixa;
+}
 /* Os papéis do movimento (talão, fatura, comprovativo): ver e anexar. */
 function fnMovDocumentos(m){
   var caixa = h('div', { class: 'fn-campo' }, [h('span', null, 'Documentos')]);
@@ -1350,6 +1409,7 @@ function fnPainelMov(p, m, emJanela){
   p.appendChild(h('div', { class: 'fn-campo' }, [h('span', null, 'De quem é (agregado) · uma ou mais pessoas'), spe]));
   p.appendChild(fnCampo('Nota', nota));
   p.appendChild(fnMovDocumentos(m));
+  if (m.valor < 0) p.appendChild(fnMovPresentes(m));
   /* A regra só aparece quando se pede. */
   padrao.style.display = 'none';
   regra.addEventListener('change', function(){ padrao.style.display = regra.checked ? '' : 'none'; if (regra.checked) padrao.focus(); });
