@@ -18,17 +18,20 @@
  */
 'use strict';
 
-var HJ = { fechados: {}, pendente: false, quem: 'todos', eu: null };
-try { if (localStorage.getItem('hjQuem') === 'eu') HJ.quem = 'eu'; } catch (e) {}
+/* Ao abrir: Tudo e Agregado (26 dez 2026, pedido do Marco) - o que se
+   escolhe vale ate recarregar, nao fica guardado. */
+var HJ = { fechados: {}, pendente: false, quem: 'todos', lado: 'tudo', eu: null };
 try { HJ.fechados = JSON.parse(localStorage.getItem('hjFechados') || '{}') || {}; } catch (e) { HJ.fechados = {}; }
 function hjGuardar() { try { localStorage.setItem('hjFechados', JSON.stringify(HJ.fechados)); } catch (e) {} }
 
 var HJ_CSS =
-  '.hj-topo{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}' +
-  '.hj-topo #attnLabel{margin-bottom:0!important}' +
-  '.hj-quem{display:inline-flex;padding:3px;border-radius:9px;background:var(--line-soft);gap:2px}' +
+  '.hj-topo{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-bottom:6px}' +
+  '.hj-topo #attnLabel{margin-bottom:0!important;margin-right:auto}' +
+  '.hj-filtros{display:inline-flex;gap:6px;flex-wrap:wrap}' +
+  '.hj-quem{display:inline-flex;padding:2px;border-radius:8px;background:var(--line-soft);gap:1px}' +
   '.hj-quem[hidden]{display:none}' +
-  '.hj-quem button{font:inherit;font-size:.8125rem;padding:0 12px;min-height:32px;border-radius:7px;color:var(--muted);background:none;border:none;cursor:pointer}' +
+  '.hj-quem button{font:inherit;font-size:.75rem;padding:0 9px;min-height:24px;border-radius:6px;color:var(--muted);background:none;border:none;cursor:pointer}' +
+  '@media (max-width:760px){.hj-quem button{min-height:30px;padding:0 10px}}' +
   '.hj-quem button.on{background:var(--surface);color:var(--ink);font-weight:500;box-shadow:0 1px 2px rgba(0,0,0,.08)}' +
   '#attnList .hj-per{margin-bottom:6px}' +
   '#attnList .hj-per > h4{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:.6875rem;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:500;padding:8px 2px 6px;cursor:pointer;user-select:none;margin:0}' +
@@ -153,6 +156,26 @@ function hjDoEvento(id) { return ((window.D && D.events) || []).filter(function 
 function hjDoDoc(id) { return ((window.D && D.documents) || []).filter(function (d) { return d.id === id; })[0] || null; }
 function hjTarefaMinha(t) { return !t || t.owner_id == null || t.owner_id === HJ.eu; }
 function hjEventoMeu(e) { return !e || !e.pessoas || !e.pessoas.length || e.pessoas.indexOf(HJ.eu) >= 0; }
+/* Pessoal / Profissional / Tudo (26 dez 2026): profissional e o que vive
+   na area Profissional (Credito Agricola, Cupula Arejada, Falua Vibrante);
+   pessoal e o resto. Sem area, aparece nos dois. */
+function hjLadoDe(ctxId) {
+  if (ctxId == null) return null;
+  var cs = (window.G && G.contextos) || (window.D && D.contextos) || [], por = {};
+  cs.forEach(function (c) { por[c.id] = c; });
+  var c = por[ctxId], n = 0;
+  while (c && c.parent_id && n++ < 10) c = por[c.parent_id];
+  if (!c) return null;
+  return /^profissional/i.test(String(c.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')) ? 'profissional' : 'pessoal';
+}
+function hjNoLado(ctxId) { if (HJ.lado === 'tudo') return true; var l = hjLadoDe(ctxId); return l == null || l === HJ.lado; }
+function hjCtxDe(a) {
+  if (a.context_id != null) return a.context_id;
+  if (a.origem === 'tarefa') { var t = hjTarefa(a.id); return t ? t.context_id : null; }
+  if (a.origem === 'evento') { var e = hjDoEvento(a.id); return e ? e.context_id : null; }
+  if (a.origem === 'documento') { var d = hjDoDoc(a.id); return d ? d.context_id : null; }
+  return null;
+}
 function hjMeu(a) {
   if (a.origem === 'tarefa') return hjTarefaMinha(hjTarefa(a.id));
   if (a.origem === 'pessoa') return a.id === HJ.eu;
@@ -164,36 +187,40 @@ function hjMeu(a) {
 function hjQuemBotoes() {
   var lab = $('attnLabel');
   if (!lab) return;
-  var caixa = $('hjQuem');
-  var ver = HJ.eu != null && document.body.classList.contains('mn-on');
-  if (!ver) { if (caixa) caixa.hidden = true; return; }
-  if (!caixa) {
-    caixa = el('div', 'hj-quem');
-    caixa.id = 'hjQuem';
-    caixa.setAttribute('role', 'group');
-    caixa.setAttribute('aria-label', 'De quem');
-    [['eu', 'Só eu'], ['todos', 'Agregado']].forEach(function (o) {
-      var b = el('button', null, o[1]);
-      b.type = 'button';
-      b.dataset.quem = o[0];
+  if (!document.body.classList.contains('mn-on')) { var x = $('hjFiltros'); if (x) x.hidden = true; return; }
+  var filtros = $('hjFiltros'), caixa = $('hjQuem'), lado = $('hjLado');
+  var grupo = function (id, rotulo, ops, chave) {
+    var g = el('div', 'hj-quem'); g.id = id;
+    g.setAttribute('role', 'group'); g.setAttribute('aria-label', rotulo);
+    ops.forEach(function (o) {
+      var b = el('button', null, o[1]); b.type = 'button'; b.dataset.v = o[0];
       b.addEventListener('click', function () {
-        if (HJ.quem === o[0]) return;
-        HJ.quem = o[0];
-        try { localStorage.setItem('hjQuem', o[0]); } catch (e) {}
-        try { hjRender(); hjAgenda(); hjAlinhar(); } catch (e) { console.error('[farol] hoje: quem', e); }
+        if (HJ[chave] === o[0]) return;
+        HJ[chave] = o[0];
+        try { hjRender(); hjAgenda(); hjAlinhar(); } catch (e) { console.error('[farol] hoje: filtro', e); }
       });
-      caixa.appendChild(b);
+      g.appendChild(b);
     });
+    return g;
+  };
+  if (!filtros) {
+    filtros = el('div', 'hj-filtros'); filtros.id = 'hjFiltros';
+    lado = grupo('hjLado', 'Pessoal ou profissional', [['tudo', 'Tudo'], ['pessoal', 'Pessoal'], ['profissional', 'Profissional']], 'lado');
+    caixa = grupo('hjQuem', 'De quem', [['eu', 'Só eu'], ['todos', 'Agregado']], 'quem');
+    filtros.appendChild(lado); filtros.appendChild(caixa);
     var linha = el('div', 'hj-topo');
     lab.parentNode.insertBefore(linha, lab);
     linha.appendChild(lab);
-    linha.appendChild(caixa);
+    linha.appendChild(filtros);
   }
-  caixa.hidden = false;
-  caixa.querySelectorAll('button').forEach(function (b) {
-    var on = b.dataset.quem === HJ.quem;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  filtros.hidden = false;
+  caixa.hidden = HJ.eu == null;
+  [[lado, HJ.lado], [caixa, HJ.quem]].forEach(function (x) {
+    x[0].querySelectorAll('button').forEach(function (b) {
+      var on = b.dataset.v === x[1];
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   });
 }
 
@@ -407,6 +434,7 @@ function hjRender() {
   /* O que nao se faz - lembretes e aniversarios - vive na Agenda, nao aqui. */
   var itens = (D.attention || []).filter(function (a) {
     if (soEu && !hjMeu(a)) return false;
+    if (!hjNoLado(hjCtxDe(a))) return false;
     if (a.origem !== 'tarefa') return true;
     var t = hjTarefa(a.id);
     return !(t && t.tipo === 'lembrete');
@@ -491,6 +519,7 @@ function hjAgenda() {
   (D.events || []).forEach(function (e) {
     if (e.day < de || e.day > ate || e.ocupado) return;
     if (soEu && !hjEventoMeu(e)) return;
+    if (!hjNoLado(e.context_id)) return;
     var aniv = e.calendar === 'aniversarios';
     itens.push({ dia: e.day, hora: e.at || '', titulo: e.title, sub: e.detail || (aniv ? 'Anivers\u00e1rio' : calName(e.calendar)),
       tipo: aniv ? 'aniversario' : 'evento', ctx: e.context_id });
@@ -500,6 +529,7 @@ function hjAgenda() {
     if (t.tipo !== 'lembrete' && t.tipo !== 'nota') return;
     if (t.status === 'cancelada') return;
     if (soEu && !hjTarefaMinha(t)) return;
+    if (!hjNoLado(t.context_id)) return;
     var tipo = t.tipo === 'nota' ? 'nota' : (/YEARLY/.test(t.repeat_rule || '') ? 'aniversario' : 'lembrete');
     itens.push({ dia: t.due_on, hora: t.due_time || '', titulo: t.title,
       sub: (typeof areaNome === 'function' ? areaNome(t.context_id) : '') || HJ_NOMES[tipo] || 'Nota',
