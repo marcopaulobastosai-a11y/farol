@@ -622,6 +622,67 @@ function inEmpresa(box, id, contas, e, d) {
     }
   }
   g.appendChild(c2);
+
+  /* Cash-flow mensal e break-even (26 dez 2026). O break-even é a mediana
+     das despesas mensais desde que a empresa começou a faturar: a mediana
+     não se deixa levar por um mês de investimento (obras, equipamento). */
+  if (res) {
+    var c3 = inCartao('Cash-flow mensal e break-even', null);
+    c3.style.marginTop = '14px';
+    clear(c3.corpo);
+    inBreakEven(c3.corpo, serie.slice(-12));
+    box.appendChild(c3);
+  }
+}
+function inMediana(xs) { var a = xs.slice().sort(function (x, y) { return x - y; }), n = a.length; return n ? (n % 2 ? a[(n - 1) / 2] : (a[n / 2 - 1] + a[n / 2]) / 2) : 0; }
+function inBreakEven(box, s) {
+  var ini = -1;
+  s.forEach(function (x, i) { if (ini < 0 && x.entradas > 0) ini = i; });
+  if (ini < 0) { box.appendChild(el('p', 'in-vazio', 'Ainda sem faturação para calcular o break-even.')); return; }
+  var op = s.slice(ini);
+  /* O mês corrente ainda vai a meio: não entra na conta do break-even. */
+  var fechados = op.filter(function (x) { return x.mes < inHoje().slice(0, 7); });
+  var be = inMediana((fechados.length ? fechados : op).map(function (x) { return x.despesas; }));
+  var ult3 = fechados.slice(-3), fat3 = ult3.length ? ult3.reduce(function (t, x) { return t + x.entradas; }, 0) / ult3.length : 0;
+  var acima = fechados.filter(function (x) { return x.entradas >= be; }).length;
+  var acum = 0;
+  var mini = el('div', 'in-mini'); mini.style.gridTemplateColumns = 'repeat(4,1fr)';
+  [['Break-even mensal', inEur(be), ''],
+   ['Faturação média (3 meses)', inEur(fat3) + ' · ' + (be ? Math.round(fat3 / be * 100) : 0) + '%', fat3 >= be ? 'good' : 'bad'],
+   [fat3 >= be ? 'Acima do break-even' : 'Falta por mês', inEur(Math.abs(fat3 - be)), fat3 >= be ? 'good' : 'bad'],
+   ['Meses acima', acima + ' de ' + fechados.length, acima >= fechados.length / 2 ? 'good' : 'bad']].forEach(function (x) {
+    var d = el('div'); d.appendChild(el('span', null, x[0])); d.appendChild(el('b', x[2], x[1])); mini.appendChild(d);
+  });
+  box.appendChild(mini);
+
+  var W = 900, H = 192, base = 150, topo = 18, n = s.length || 1, gw = W / n, bw = Math.min(30, gw - 14);
+  var mx = Math.max.apply(null, s.map(function (x) { return x.entradas; }).concat([be * 1.15, 1]));
+  var y = function (v) { return base - (base - topo) * v / mx; };
+  var p = [];
+  for (var k = 1; k <= 3; k++) { var yy = base - (base - topo) * k / 3; p.push('<line x1="0" x2="' + W + '" y1="' + yy + '" y2="' + yy + '" stroke="var(--line-soft)" stroke-dasharray="2 4"/>'); }
+  var pts = [];
+  s.forEach(function (x, i) {
+    var cx = i * gw + gw / 2, h = Math.max(1, base - y(x.entradas)), ok = x.entradas >= be, aMeio = x.mes >= inHoje().slice(0, 7);
+    var res = x.entradas - x.despesas; if (i >= ini) acum += res;
+    var cor = i < ini ? 'var(--line)' : ok ? '#2B4A3F' : '#C46A1F';
+    p.push('<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + y(x.entradas).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="4" fill="' + cor + '"' + (aMeio ? ' fill-opacity=".55"' : '') + '><title>' + inMes(x.mes, true) + ': faturou ' + inEur(x.entradas) + ', gastou ' + inEur(x.despesas) + ', cash-flow ' + inEur(res) + (aMeio ? ' (mês a decorrer)' : '') + '</title></rect>');
+    if (x.entradas) p.push('<text x="' + cx.toFixed(1) + '" y="' + (y(x.entradas) - 5).toFixed(1) + '" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--ink-2)">' + inEurK(x.entradas).replace(' €', '') + '</text>');
+    p.push('<text x="' + cx.toFixed(1) + '" y="' + (base + 15) + '" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--muted)">' + inMes(x.mes) + '</text>');
+    if (i >= ini) p.push('<text x="' + cx.toFixed(1) + '" y="' + (base + 31) + '" text-anchor="middle" font-family="var(--mono)" font-size="10" font-weight="600" fill="' + (res >= 0 ? 'var(--good)' : 'var(--bad)') + '">' + (res >= 0 ? '+' : '−') + inEurK(Math.abs(res)).replace(' €', '') + '</text>');
+    if (i >= ini) pts.push([cx, acum]);
+  });
+  /* Linha do break-even */
+  var yb = y(be);
+  p.push('<line x1="0" x2="' + W + '" y1="' + yb.toFixed(1) + '" y2="' + yb.toFixed(1) + '" stroke="var(--bad)" stroke-width="1.5" stroke-dasharray="6 4"/>');
+  p.push('<rect x="' + (W - 150) + '" y="' + (yb - 18).toFixed(1) + '" width="150" height="16" rx="4" fill="var(--surface)"/>');
+  p.push('<text x="' + (W - 4) + '" y="' + (yb - 6).toFixed(1) + '" text-anchor="end" font-family="var(--mono)" font-size="11" font-weight="600" fill="var(--bad)">break-even ' + inEur(be) + '</text>');
+  p.push('<line x1="0" x2="' + W + '" y1="' + base + '" y2="' + base + '" stroke="var(--line)"/>');
+  p.push('<text x="0" y="' + (base + 31) + '" font-family="var(--mono)" font-size="9" fill="var(--muted)">cash-flow</text>');
+  var gr = el('div', 'in-graf'); gr.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Faturação mensal e break-even">' + p.join('') + '</svg>';
+  box.appendChild(gr);
+  var leg = el('div', 'in-leg');
+  leg.innerHTML = '<span><i style="background:#2B4A3F"></i>faturação acima do break-even</span><span><i style="background:#C46A1F"></i>abaixo</span><span><i style="background:none;border-top:2px dashed var(--bad);height:0;width:14px;border-radius:0"></i>break-even (mediana das despesas mensais)</span><span>por baixo de cada mês: cash-flow (faturação − despesas)</span><span>acumulado desde que fatura: <b style="color:' + (acum >= 0 ? 'var(--good)' : 'var(--bad)') + '">' + inEur(acum) + '</b></span>';
+  box.appendChild(leg);
 }
 
 /* ---- ligar à app ---- */
