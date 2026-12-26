@@ -400,7 +400,7 @@ function rlOperacao(corpo, d){
     rlOpDesenhar(zona, Object.assign({}, d, { mesesTodos: todosM }), cfg, rr[1].movimentos || [], emp);
   }, function(e){ clear(zona); zona.appendChild(fnVazio('Não foi possível ler.', e.message)); });
 }
-function rlOpDesenhar(zona, d, cfg, todos, emp){
+function rlOpDesenhar(zona, d, cfg, todos, emp, soCalc){
   clear(zona);
   var contas = d.contas_fluxo || [];
   var ctxEmp = {}; contas.forEach(function(id){ var c = fnConta(id); if (c && c.context_id) ctxEmp[c.context_id] = true; });
@@ -467,6 +467,8 @@ function rlOpDesenhar(zona, d, cfg, todos, emp){
   var mVN = mV; mV = mV * kV;
   var tagV = comIva ? ' com IVA' : semIva ? ' sem IVA' : ' com IVA';
   var pctM = function(x){ return String(Math.round(x * 1000) / 10).replace('.', ',') + ' %'; };
+  /* O Início pede só as contas, para mostrar o mesmo break-even (26 dez 2026). */
+  if (soCalc) return { be: be, vendas: vendas, vendasN: vendasN, fixos: fixos, varis: varis, meses: meses, naMedia: naMedia, mV: mV, margem: margemV, tagV: tagV, nMedia: idxConta.length };
   /* ---- as vendas do período escolhido, contra o break-even ----
      Meses fechados do período: a média deles. Só o mês que vai a meio:
      o que se vendeu até hoje, levado ao mês inteiro (projeção). */
@@ -658,3 +660,26 @@ function rlOpConfig(d, cfg, cats, med, emp, meses, desde){
     return fnApi('/api/financas/breakeven/' + emp, 'PUT', {}).then(function(r){ RL_OP.cfg = r; RL_OP.emp = emp; fnRender(); }, fnErro);
   } }], { largo: true });
 }
+
+
+/* O break-even de uma empresa, com a configuração e as contas da Operação
+   (Relatórios › Operação & break-even), para o Início mostrar o mesmo
+   número em vez de um cálculo seu. Devolve uma promessa. */
+function rlBreakEvenEmpresa(emp){
+  var hoje = fnHoje().slice(0, 7);
+  return Promise.all([
+    apiGestao('/api/financas/relatorios?ambito=empresa:' + emp + '&ano=12m'),
+    apiGestao('/api/financas/breakeven/' + emp)
+  ]).then(function(rr){
+    var d = rr[0];
+    var ini = ((d.anos && d.anos[0]) || d.de.slice(0, 4)) + '-01';
+    var fim = d.meses[d.meses.length - 1] > hoje ? d.meses[d.meses.length - 1] : hoje;
+    var todosM = []; for (var k = ini; k <= fim && todosM.length < 60; k = fnSomaMes(k, 1)) todosM.push(k);
+    var fimDia = new Date(Number(fim.slice(0, 4)), Number(fim.slice(5, 7)), 0).getDate();
+    return apiGestao('/api/financas/movimentos?ambito=tudo&limite=50000&de=' + ini + '-01&ate=' + fim + '-' + fimDia).then(function(m){
+      var cfg = Object.assign({ desde: '', media: 'todos', classe: {}, referencia: {}, extras: [], margem: null, semIva: true, ivaVendas: 23, ivaCat: {}, retencaoRenda: 275 }, rr[1] || {});
+      return rlOpDesenhar(document.createElement('div'), Object.assign({}, d, { mesesTodos: todosM }), cfg, m.movimentos || [], String(emp), true);
+    });
+  });
+}
+window.rlBreakEvenEmpresa = rlBreakEvenEmpresa;
