@@ -1199,8 +1199,8 @@ function pjCarregarDetalhe(){
     /* Um programa abre pelos projetos; um projeto abre pelas tarefas. E a aba
        so se corrige quando nao existe no que se abriu. */
     var validas = pjEhPrograma(d.projeto)
-      ? ['projetos', 'tarefas', 'documentos', 'despesas', 'movimentos', 'material', 'contactos']
-      : ['tarefas', 'documentos', 'despesas', 'movimentos', 'material', 'contactos'];
+      ? ['projetos', 'tarefas', 'documentos', 'despesas', 'movimentos', 'fotos', 'material', 'contactos']
+      : ['tarefas', 'documentos', 'despesas', 'movimentos', 'fotos', 'material', 'contactos'];
     if (validas.indexOf(PJ.aba) < 0) PJ.aba = validas[0];
     pjRenderPagina();
     if (typeof obCarregar === 'function') obCarregar(pedido);

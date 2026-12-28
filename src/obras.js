@@ -18,6 +18,7 @@
  * Os dados entram pela aplicacao - a mao, ou de uma vez por um ficheiro JSON
  * (POST /api/obras/importar). Nada de real vive neste repositorio.
  */
+const express = require('express');
 const { pool, query } = require('./db');
 
 const all = async (sql, params) => (await query(sql, params)).rows;
@@ -27,6 +28,9 @@ const limpar = (v) => {
   return s ? s : null;
 };
 const ESTADOS_MATERIAL = ['por_comprar', 'por_orcamentar', 'encomendado', 'comprado', 'na_obra'];
+const TIPOS_FOTO = ['foto', 'planta', 'simulacao'];
+const MIMES_FOTO = ['image/jpeg', 'image/png'];
+const MAX_FOTO = 3 * 1024 * 1024;
 const ROTULO_MATERIAL = {
   por_comprar: 'Por comprar', por_orcamentar: 'Por orçamentar', encomendado: 'Encomendado',
   comprado: 'Comprado', na_obra: 'Na obra'
@@ -51,7 +55,7 @@ async function ler(id) {
   const alvos = pr.tipo === 'programa' ? filhos.map((f) => f.id) : [id];
   /* Os contactos do programa valem para os projetos dele. */
   const donosContactos = [id].concat(pr.tipo === 'programa' ? alvos : (pr.parent_id ? [pr.parent_id] : []));
-  const [materiais, contactos, tarefas] = await Promise.all([
+  const [materiais, contactos, tarefas, fotos] = await Promise.all([
     alvos.length ? all(
       `SELECT id, project_id, nome, quantidade, quem, estado, notas
          FROM project_materiais WHERE project_id = ANY($1::int[]) ORDER BY sort, id`, [alvos]) : [],
@@ -63,9 +67,14 @@ async function ler(id) {
          FROM tasks
         WHERE project_id = ANY($1::int[]) AND origin = 'real' AND aprovado
           AND parent_id IS NULL AND status <> 'cancelada'
-        ORDER BY sort_order, id`, [alvos]) : []
+        ORDER BY sort_order, id`, [alvos]) : [],
+    /* As fotos sem os bytes: a lista e leve, a imagem pede-se a parte. */
+    all(
+      `SELECT id, project_id, legenda, tipo, mime, largura, altura
+         FROM project_fotos WHERE project_id = ANY($1::int[]) ORDER BY sort, id`,
+      [[id].concat(pr.tipo === 'programa' ? alvos : [])])
   ]);
-  return { projeto: pr, filhos, materiais, contactos, tarefas };
+  return { projeto: pr, filhos, materiais, contactos, tarefas, fotos };
 }
 
 /* ---------------------------------------------------------------------------
@@ -83,6 +92,7 @@ function montar(d, filtro) {
   let obras = linhas.map((o) => ({
     id: o.id, nome: o.name, descricao: o.description || '', fase: o.fase || '', ordem: o.ordem_txt || '',
     materiais: d.materiais.filter((m) => m.project_id === o.id),
+    fotos: d.fotos.filter((x) => x.project_id === o.id),
     tarefas: d.tarefas.filter((t) => t.project_id === o.id)
       .filter((t) => !pessoa || (t.executor || '') === pessoa)
       .map((t) => ({
@@ -98,9 +108,22 @@ function montar(d, filtro) {
   return {
     titulo: pr.name, descricao: pr.description || '', programa: pr.tipo === 'programa',
     pessoa, obras, fases, contactos: d.contactos,
+    /* As fotos do proprio programa (as plantas gerais) vao a frente. */
+    fotos: pr.tipo === 'programa' ? d.fotos.filter((x) => x.project_id === pr.id) : [],
     feito: new Date().toLocaleDateString('pt-PT', { day: 'numeric', month: 'long', year: 'numeric' })
   };
 }
+
+/* Os bytes das fotos que vao para o ficheiro, de uma vez. */
+async function carregarFotos(m) {
+  const todas = m.fotos.concat.apply(m.fotos, m.obras.map((o) => o.fotos));
+  if (!todas.length) return;
+  const linhas = await all('SELECT id, dados FROM project_fotos WHERE id = ANY($1::int[])', [todas.map((x) => x.id)]);
+  const por = new Map(linhas.map((l) => [l.id, l.dados]));
+  todas.forEach((x) => { x.dados = por.get(x.id) || null; });
+}
+const ROTULO_FOTO = { foto: 'Foto', planta: 'Planta', simulacao: 'Simulação' };
+const legendaDe = (x) => [ROTULO_FOTO[x.tipo] || 'Foto', x.legenda].filter(Boolean).join(': ');
 
 function responsaveis(m) {
   const conta = new Map();
@@ -214,6 +237,33 @@ async function manualPdf(m) {
     linhas.forEach((l) => desenhar(l, false, false));
     y -= 10;
   };
+  /* As fotos em duas colunas, cada uma com a sua legenda por baixo. Uma
+     imagem que nao se consiga ler salta-se, em vez de partir o manual. */
+  const fotos = async (lista) => {
+    const prontas = [];
+    for (const x of lista) {
+      if (!x.dados) continue;
+      try {
+        const img = x.mime === 'image/png' ? await doc.embedPng(x.dados) : await doc.embedJpg(x.dados);
+        prontas.push({ img, legenda: legendaDe(x) });
+      } catch (_e) { /* imagem ilegivel */ }
+    }
+    const entre = 14, lw = (LARG - entre) / 2, maxAlt = 250;
+    for (let i = 0; i < prontas.length; i += 2) {
+      const par = prontas.slice(i, i + 2).map((p) => {
+        const esc = Math.min(lw / p.img.width, maxAlt / p.img.height);
+        return { p, w: p.img.width * esc, h: p.img.height * esc, linhas: partir(p.legenda, F, 8.5, lw) };
+      });
+      const alt = Math.max.apply(null, par.map((c) => c.h + 6 + c.linhas.length * 11)) + 10;
+      cabe(alt);
+      par.forEach((c, j) => {
+        const x = ME + j * (lw + entre);
+        pag.drawImage(c.p.img, { x, y: y - c.h, width: c.w, height: c.h });
+        c.linhas.forEach((l, q) => pag.drawText(l, { x, y: y - c.h - 12 - q * 11, size: 8.5, font: F, color: CINZA }));
+      });
+      y -= alt;
+    }
+  };
   const contactoDe = (nome) => m.contactos.find((c) =>
     c.nome && nome && (nome.toLowerCase().indexOf(c.nome.toLowerCase()) === 0
       || c.nome.toLowerCase().indexOf(nome.toLowerCase().split(' (')[0]) === 0));
@@ -248,14 +298,16 @@ async function manualPdf(m) {
     [0.44, 0.16, 0.26, 0.14]);
   titulo('Quem faz o quê', 3);
   tabela(['Responsável na obra', 'Tarefas'], responsaveis(m).map((r) => [r[0], String(r[1])]), [0.7, 0.3]);
+  if (m.fotos.length) { cabe(320); titulo('Plantas e fotos gerais', 2); await fotos(m.fotos); }
 
   /* ---- uma seccao por fase, uma subseccao por obra ---- */
-  m.fases.forEach((fase) => {
+  for (const fase of m.fases) {
     titulo(fase || 'Obras');
-    m.obras.filter((o) => o.fase === fase).forEach((o) => {
+    for (const o of m.obras.filter((x) => x.fase === fase)) {
       titulo(o.nome, 2);
       if (o.ordem) texto('Ordem: ' + o.ordem, { cor: CINZA, corpo: 9.5 });
       if (o.descricao) { titulo('O que é para fazer', 3); texto(o.descricao); }
+      if (o.fotos.length) { cabe(300); titulo('Fotos e plantas', 3); await fotos(o.fotos); }
       if (o.materiais.length) {
         titulo('Lista de material', 3);
         tabela(['Material', 'Quantidade', 'Quem indica', 'Estado'],
@@ -278,8 +330,8 @@ async function manualPdf(m) {
           o.tarefas.map((t) => [t.feita, t.titulo, t.executor, t.intervenientes, t.notas]),
           [0.07, 0.38, 0.17, 0.19, 0.19], [true]);
       }
-    });
-  });
+    }
+  }
 
   /* ---- listas completas ---- */
   const todoMaterial = [];
@@ -385,6 +437,23 @@ async function apresentacao(m) {
     fechar();
   };
 
+  /* As fotos, duas por diapositivo, cada uma inteira dentro da sua caixa. */
+  const fotos = (tit, lista) => {
+    const boas = lista.filter((x) => x.dados && x.largura && x.altura);
+    for (let i = 0; i < boas.length; i += 2) {
+      const s = folha(tit + (i ? ' (cont.)' : ''));
+      const grupo = boas.slice(i, i + 2), entre = 0.3;
+      const cw = (W - 2 * M - entre) / 2, ch = 4.7;
+      grupo.forEach((x, j) => {
+        const esc = Math.min(cw / x.largura, ch / x.altura), w = x.largura * esc, h = x.altura * esc;
+        const bx = M + j * (cw + entre);
+        s.addImage({ data: x.mime + ';base64,' + Buffer.from(x.dados).toString('base64'),
+          x: bx + (cw - w) / 2, y: 1.5 + (ch - h) / 2, w, h, altText: legendaDe(x) });
+        s.addText(legendaDe(x), { x: bx, y: 1.5 + ch + 0.08, w: cw, h: 0.6, fontSize: 12, color: C.cinza, fontFace: 'Calibri', valign: 'top', isTextBox: true, margin: 0 });
+      });
+    }
+  };
+
   /* ---- capa ---- */
   const capa = pres.addSlide();
   capa.background = { color: C.tinta };
@@ -400,6 +469,7 @@ async function apresentacao(m) {
     [0.42, 0.14, 0.3, 0.14]);
   tabelas('Quem faz o quê', ['Responsável na obra', 'Tarefas'],
     responsaveis(m).map((r) => [r[0], String(r[1])]), [0.7, 0.3]);
+  fotos('Plantas e fotos gerais', m.fotos);
 
   /* ---- por fase, por obra ---- */
   m.fases.forEach((fase) => {
@@ -416,6 +486,7 @@ async function apresentacao(m) {
         });
       if (o.ordem) s.addText('Ordem: ' + o.ordem, { x: 9.4, y: 2.7, w: 3.3, h: 0.9, fontSize: 14, color: C.tinta, fontFace: 'Calibri', valign: 'top', isTextBox: true, margin: 0 });
       s.addText(o.descricao || 'Sem descrição.', { x: M, y: 1.5, w: 8.3, h: 5.2, fontSize: 16, color: '23272B', fontFace: 'Calibri', valign: 'top', isTextBox: true, margin: 0, fit: 'shrink' });
+      fotos(o.nome + ': fotos e plantas', o.fotos);
       if (o.materiais.length) {
         tabelas(o.nome + ': lista de material', ['Material', 'Quantidade', 'Quem indica', 'Estado'],
           o.materiais.map((x) => [x.nome, x.quantidade || '', x.quem || '', ROTULO_MATERIAL[x.estado] || x.estado || '']),
@@ -451,6 +522,16 @@ async function apresentacao(m) {
 
 /* Um programa inteiro de uma vez: as obras, as tarefas, o material e os
    contactos. Corre numa transacao - ou entra tudo, ou nao entra nada. */
+/* Uma foto que chega em base64, do browser ou do ficheiro de importacao. */
+function fotoDe(x) {
+  if (!x || !MIMES_FOTO.includes(x.mime) || typeof x.dados !== 'string') return null;
+  const dados = Buffer.from(x.dados.replace(/^data:[^,]*,/, ''), 'base64');
+  if (!dados.length || dados.length > MAX_FOTO) return null;
+  const n = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+  return { legenda: limpar(x.legenda), tipo: TIPOS_FOTO.includes(x.tipo) ? x.tipo : 'foto',
+    mime: x.mime, largura: n(x.largura), altura: n(x.altura), dados };
+}
+
 async function importar(b) {
   const prog = b && b.programa;
   const obras = Array.isArray(b && b.obras) ? b.obras : [];
@@ -469,6 +550,20 @@ async function importar(b) {
       `INSERT INTO projects (name, description, context_id, status, sort, origin, progress, tipo)
        VALUES ($1,$2,$3,'ativo',$4,'real',0,'programa') RETURNING id`,
       [nome, limpar(prog.description), limpar(prog.context_id), base + 1])).rows[0].id;
+    let nf = 0;
+    const porFotos = async (dono, lista) => {
+      let q = 0;
+      for (const bruto of (Array.isArray(lista) ? lista : [])) {
+        const x = fotoDe(bruto);
+        if (!x) continue;
+        q += 1; nf += 1;
+        await cli.query(
+          `INSERT INTO project_fotos (project_id, legenda, tipo, mime, largura, altura, dados, sort)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+          [dono, x.legenda, x.tipo, x.mime, x.largura, x.altura, x.dados, q]);
+      }
+    };
+    await porFotos(pid, prog.fotos);
     let c = 0;
     for (const x of (Array.isArray(prog.contactos) ? prog.contactos : [])) {
       if (!limpar(x && x.nome)) continue;
@@ -504,9 +599,10 @@ async function importar(b) {
           [oid, limpar(x.nome), limpar(x.quantidade), limpar(x.quem),
            ESTADOS_MATERIAL.includes(x.estado) ? x.estado : 'por_comprar', limpar(x.notas), k]);
       }
+      await porFotos(oid, o.fotos);
     }
     await cli.query('COMMIT');
-    return { status: 201, id: pid, obras: obras.length, tarefas: nt, materiais: nm, contactos: c };
+    return { status: 201, id: pid, obras: obras.length, tarefas: nt, materiais: nm, contactos: c, fotos: nf };
   } catch (err) {
     await cli.query('ROLLBACK').catch(() => {});
     throw err;
@@ -531,7 +627,7 @@ function instalar(app) {
   };
   const idDe = (req) => { const n = Number(req.params.id); return Number.isInteger(n) ? n : null; };
 
-  app.post('/api/obras/importar', async (req, res) => {
+  app.post('/api/obras/importar', express.json({ limit: '80mb' }), async (req, res) => {
     try {
       const r = await importar(req.body || {});
       if (r.error) return res.status(r.status).json({ error: r.error });
@@ -548,7 +644,7 @@ function instalar(app) {
       res.json({
         fase: d.projeto.fase, ordem: d.projeto.ordem_txt,
         filhos: d.filhos.map((f) => ({ id: f.id, fase: f.fase, ordem: f.ordem_txt })),
-        materiais: d.materiais, contactos: d.contactos,
+        materiais: d.materiais, contactos: d.contactos, fotos: d.fotos,
         tarefas: d.tarefas.map((t) => ({ id: t.id, executor: t.executor, intervenientes: t.intervenientes }))
       });
     } catch (err) { mal(res, err, 'Não foi possível ler a obra.'); }
@@ -633,6 +729,57 @@ function instalar(app) {
     });
   });
 
+  /* As fotos e as plantas. Chegam ja reduzidas pelo browser, em base64. */
+  app.post('/api/obras/:id/fotos', async (req, res) => {
+    const id = idDe(req);
+    if (!id) return res.status(400).json({ error: 'Projeto inválido.' });
+    const x = fotoDe(req.body);
+    if (!x) return res.status(400).json({ error: 'A imagem não serve: tem de ser JPEG ou PNG, até 3 MB.' });
+    try {
+      const existe = await all("SELECT 1 FROM projects WHERE id = $1 AND origin = 'real'", [id]);
+      if (!existe.length) return res.status(404).json({ error: 'Projeto não encontrado.' });
+      const n = (await all('SELECT COALESCE(max(sort),0) AS n FROM project_fotos WHERE project_id = $1', [id]))[0].n;
+      const r = await all(
+        `INSERT INTO project_fotos (project_id, legenda, tipo, mime, largura, altura, dados, sort)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [id, x.legenda, x.tipo, x.mime, x.largura, x.altura, x.dados, Number(n) + 1]);
+      res.status(201).json({ id: r[0].id });
+    } catch (err) { mal(res, err, 'Não foi possível guardar a imagem.'); }
+  });
+  app.get('/api/obras/fotos/:id', async (req, res) => {
+    const id = idDe(req);
+    if (!id) return res.status(400).end();
+    try {
+      const r = await all('SELECT mime, dados FROM project_fotos WHERE id = $1', [id]);
+      if (!r.length) return res.status(404).end();
+      res.setHeader('Content-Type', r[0].mime);
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.send(r[0].dados);
+    } catch (err) { mal(res, err, 'Não foi possível ler a imagem.'); }
+  });
+  app.patch('/api/obras/fotos/:id', async (req, res) => {
+    const id = idDe(req), b = req.body || {};
+    if (!id) return res.status(400).json({ error: 'Imagem inválida.' });
+    try {
+      const campos = [], valores = [];
+      if (b.legenda !== undefined) { valores.push(limpar(b.legenda)); campos.push('legenda = $' + valores.length); }
+      if (b.tipo !== undefined && TIPOS_FOTO.includes(b.tipo)) { valores.push(b.tipo); campos.push('tipo = $' + valores.length); }
+      if (!campos.length) return res.json({ ok: true });
+      valores.push(id);
+      const r = await all(`UPDATE project_fotos SET ${campos.join(', ')} WHERE id = $${valores.length} RETURNING id`, valores);
+      if (!r.length) return res.status(404).json({ error: 'Imagem não encontrada.' });
+      res.json({ ok: true });
+    } catch (err) { mal(res, err, 'Não foi possível gravar.'); }
+  });
+  app.delete('/api/obras/fotos/:id', async (req, res) => {
+    const id = idDe(req);
+    if (!id) return res.status(400).json({ error: 'Imagem inválida.' });
+    try {
+      await query('DELETE FROM project_fotos WHERE id = $1', [id]);
+      res.json({ ok: true });
+    } catch (err) { mal(res, err, 'Não foi possível apagar.'); }
+  });
+
   /* Os dois ficheiros. ?pessoa= fica so com as tarefas de um responsavel;
      ?fase= com as obras de uma fase. */
   const ficheiro = (rota, tipo, ext, fazer) => {
@@ -643,6 +790,7 @@ function instalar(app) {
         const d = await ler(id);
         if (!d) return res.status(404).json({ error: 'Projeto não encontrado.' });
         const m = montar(d, { pessoa: req.query.pessoa, fase: req.query.fase });
+        await carregarFotos(m);
         const buf = await fazer(m);
         res.setHeader('Content-Type', tipo);
         res.setHeader('Content-Disposition', 'attachment; filename="' + nomeFicheiro(m.titulo) + ext + '"');

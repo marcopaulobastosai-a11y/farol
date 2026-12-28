@@ -33,6 +33,18 @@ var OB_CSS = [
   "#view-projetos .ob-lin .ob-x:hover{color:var(--bad)}",
   "#view-projetos .ob-lin .ob-ro{font-size:.8125rem;color:var(--ink);padding:5px 7px;overflow-wrap:anywhere}",
   "#view-projetos .ob-grupo{font-family:var(--mono);font-size:.6875rem;color:var(--muted);margin:14px 0 2px}",
+  "#view-projetos .ob-fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px;margin-top:6px}",
+  "#view-projetos .ob-foto{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface-2);display:flex;flex-direction:column}",
+  "#view-projetos .ob-foto a{display:block;background:var(--surface)}",
+  "#view-projetos .ob-foto img{display:block;width:100%;height:170px;object-fit:contain}",
+  "#view-projetos .ob-foto .ob-leg{display:flex;gap:4px;align-items:center;padding:6px}",
+  "#view-projetos .ob-foto input,#view-projetos .ob-foto select{font:inherit;font-size:.75rem;color:var(--ink);background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 5px;min-width:0}",
+  "#view-projetos .ob-foto input{flex:1}",
+  "#view-projetos .ob-foto input:hover,#view-projetos .ob-foto input:focus,#view-projetos .ob-foto select:hover{border-color:var(--line);background:var(--surface)}",
+  "#view-projetos .ob-foto .ob-x{border:0;background:none;color:var(--faint);cursor:pointer;font-size:1rem;padding:2px 6px}",
+  "#view-projetos .ob-foto .ob-x:hover{color:var(--bad)}",
+  "#view-projetos .ob-largar{margin-top:12px;border:1px dashed var(--line);border-radius:10px;padding:16px;text-align:center;font-size:.8125rem;color:var(--muted);cursor:pointer;background:var(--surface-2)}",
+  "#view-projetos .ob-largar.sobre{border-color:var(--ink);color:var(--ink)}",
   "#view-projetos .ob-quem{cursor:pointer;border-bottom:1px dotted var(--faint)}",
   "#view-projetos .ob-exp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}",
   "#view-projetos .ob-exp select{font:inherit;font-size:.75rem;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 8px;max-width:170px}",
@@ -168,15 +180,17 @@ function obQuem(m, t){
 
 /* ---- os separadores Material e Contactos ---- */
 function obAbas(abas){
-  var d = obPronto() ? OB.det : { materiais: [], contactos: [] };
+  var d = obPronto() ? OB.det : { materiais: [], contactos: [], fotos: [] };
+  abas.push(['fotos', 'Fotos e plantas', (d.fotos || []).length]);
   abas.push(['material', 'Material', d.materiais.length]);
   abas.push(['contactos', 'Contactos', d.contactos.length]);
 }
 
 function obAba(box){
-  if (PJ.aba !== 'material' && PJ.aba !== 'contactos') return false;
+  if (PJ.aba !== 'material' && PJ.aba !== 'contactos' && PJ.aba !== 'fotos') return false;
   obEstilo();
   if (!obPronto()){ box.appendChild(el('p', 'vazio', 'A ler…')); return true; }
+  if (PJ.aba === 'fotos'){ obAbaFotos(box); return true; }
   if (PJ.aba === 'material') obAbaLista(box, 'materiais', 'mat',
     [['nome', 'Material'], ['quantidade', 'Quantidade'], ['quem', 'Quem indica'], ['estado', 'Estado']],
     'Sem material nesta obra.', '+ Material (Enter para acrescentar)');
@@ -324,10 +338,158 @@ function obImportarBotao(bar){
       return obPedir('/api/obras/importar', 'POST', dados);
     }).then(function(r){
       if (!r) return;
-      toast('Programa criado: ' + r.obras + ' obras, ' + r.tarefas + ' tarefas.');
+      toast('Programa criado: ' + r.obras + ' obras, ' + r.tarefas + ' tarefas'
+        + (r.fotos ? ', ' + r.fotos + ' imagens.' : '.'));
       return loadGestao().then(function(){ pjAbrir(r.id); });
     }).catch(function(e){ toast((e && e.message) || 'Não deu para importar.'); });
   });
   bar.appendChild(b);
   bar.appendChild(f);
+}
+
+/* ---- fotos e plantas ---- */
+var OB_TIPOS_FOTO = [['foto', 'Foto'], ['planta', 'Planta'], ['simulacao', 'Simulação']];
+
+/* Reduz a imagem no browser antes de a mandar: uma foto de telemovel tem dez
+   megas e o manual nao precisa de mais do que 1800 pixeis de lado. */
+function obReduzir(file){
+  return new Promise(function(ok, mal){
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function(){
+      var max = 1800, esc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      var w = Math.round(img.naturalWidth * esc), h = Math.round(img.naturalHeight * esc);
+      var c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      var g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, w, h);
+      g.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      ok({ mime: 'image/jpeg', dados: c.toDataURL('image/jpeg', 0.85), largura: w, altura: h });
+    };
+    img.onerror = function(){ URL.revokeObjectURL(url); mal(new Error('Não deu para ler «' + file.name + '».')); };
+    img.src = url;
+  });
+}
+
+function obMandarFotos(files){
+  var lista = Array.prototype.filter.call(files || [], function(f){ return /^image\//.test(f.type); });
+  if (!lista.length) return;
+  var id = PJ.aberto, feitas = 0;
+  toast('A guardar ' + lista.length + (lista.length === 1 ? ' imagem…' : ' imagens…'));
+  lista.reduce(function(antes, f){
+    return antes.then(function(){ return obReduzir(f); }).then(function(x){
+      x.legenda = f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ');
+      x.tipo = /planta/i.test(f.name) ? 'planta' : 'foto';
+      return obPedir('/api/obras/' + id + '/fotos', 'POST', x);
+    }).then(function(){ feitas += 1; });
+  }, Promise.resolve()).then(function(){
+    toast(feitas + (feitas === 1 ? ' imagem guardada.' : ' imagens guardadas.'));
+  }, function(e){
+    toast((e && e.message) || 'Não deu para guardar todas as imagens.');
+  }).then(obRecarregar);
+}
+
+function obCartaoFoto(x, editavel){
+  var c = el('div', 'ob-foto');
+  var a = el('a');
+  a.href = '/api/obras/fotos/' + x.id;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  var img = el('img');
+  img.src = '/api/obras/fotos/' + x.id;
+  img.alt = x.legenda || 'Imagem da obra';
+  img.loading = 'lazy';
+  a.appendChild(img);
+  c.appendChild(a);
+  var leg = el('div', 'ob-leg');
+  if (!editavel){
+    var t = el('div', null, [(OB_TIPOS_FOTO.filter(function(e){ return e[0] === x.tipo; })[0] || [])[1], x.legenda]
+      .filter(Boolean).join(': '));
+    t.style.cssText = 'font-size:.75rem;color:var(--muted);padding:2px 4px';
+    leg.appendChild(t);
+    c.appendChild(leg);
+    return c;
+  }
+  var tipo = el('select');
+  tipo.setAttribute('aria-label', 'Tipo de imagem');
+  OB_TIPOS_FOTO.forEach(function(e){
+    var o = el('option', null, e[1]);
+    o.value = e[0];
+    if (e[0] === x.tipo) o.selected = true;
+    tipo.appendChild(o);
+  });
+  var txt = el('input');
+  txt.type = 'text';
+  txt.value = x.legenda || '';
+  txt.placeholder = 'Legenda';
+  txt.setAttribute('aria-label', 'Legenda');
+  function gravar(){
+    obPedir('/api/obras/fotos/' + x.id, 'PATCH', { legenda: txt.value, tipo: tipo.value })
+      .catch(function(){ toast('Não deu para gravar.'); });
+  }
+  tipo.addEventListener('change', gravar);
+  txt.addEventListener('change', gravar);
+  var tirar = el('button', 'ob-x', '×');
+  tirar.type = 'button';
+  tirar.title = 'Apagar a imagem';
+  tirar.setAttribute('aria-label', 'Apagar a imagem ' + (x.legenda || ''));
+  tirar.addEventListener('click', function(){
+    if (!window.confirm('Apagar esta imagem?')) return;
+    obPedir('/api/obras/fotos/' + x.id, 'DELETE').then(obRecarregar)
+      .catch(function(){ toast('Não deu para apagar.'); });
+  });
+  leg.appendChild(tipo);
+  leg.appendChild(txt);
+  leg.appendChild(tirar);
+  c.appendChild(leg);
+  return c;
+}
+
+function obAbaFotos(box){
+  var pr = PJ.det.projeto;
+  var todas = OB.det.fotos || [];
+  var proprias = todas.filter(function(x){ return x.project_id === pr.id; });
+  if (!todas.length) box.appendChild(el('p', 'vazio', 'Ainda sem fotos nem plantas.'));
+  if (proprias.length){
+    var g = el('div', 'ob-fotos');
+    proprias.forEach(function(x){ g.appendChild(obCartaoFoto(x, true)); });
+    box.appendChild(g);
+  }
+  /* Num programa veem-se tambem as de cada projeto, agrupadas. */
+  (PJ.det.filhos || []).forEach(function(f){
+    var suas = todas.filter(function(x){ return x.project_id === f.id; });
+    if (!suas.length) return;
+    var h = el('div', 'ob-grupo', f.name + ' · ' + suas.length);
+    h.style.cursor = 'pointer';
+    h.addEventListener('click', function(){ pjAbrir(f.id); });
+    box.appendChild(h);
+    var gg = el('div', 'ob-fotos');
+    suas.forEach(function(x){ gg.appendChild(obCartaoFoto(x, false)); });
+    box.appendChild(gg);
+  });
+
+  var largar = el('div', 'ob-largar', pjEhPrograma(pr)
+    ? 'Arrasta para aqui as plantas e fotos gerais, ou clica para escolher'
+    : 'Arrasta para aqui fotos do espaço e plantas, ou clica para escolher');
+  largar.setAttribute('role', 'button');
+  largar.tabIndex = 0;
+  var f = el('input');
+  f.type = 'file';
+  f.accept = 'image/*';
+  f.multiple = true;
+  f.hidden = true;
+  largar.addEventListener('click', function(){ f.value = ''; f.click(); });
+  largar.addEventListener('keydown', function(e){ if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); f.click(); } });
+  f.addEventListener('change', function(){ obMandarFotos(f.files); });
+  largar.addEventListener('dragover', function(e){ e.preventDefault(); largar.classList.add('sobre'); });
+  largar.addEventListener('dragleave', function(){ largar.classList.remove('sobre'); });
+  largar.addEventListener('drop', function(e){
+    e.preventDefault();
+    largar.classList.remove('sobre');
+    obMandarFotos(e.dataTransfer && e.dataTransfer.files);
+  });
+  box.appendChild(largar);
+  box.appendChild(f);
 }

@@ -1556,3 +1556,22 @@ CREATE TABLE IF NOT EXISTS project_contactos (
   sort       DOUBLE PRECISION NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS project_contactos_idx ON project_contactos (project_id, sort);
+
+-- Fotos e plantas de uma obra (28 dez 2026): o espaco como esta, as plantas,
+-- as simulacoes. Guardam-se na base e nao no bucket porque sao poucas, ja
+-- chegam reduzidas pelo browser, e assim o manual e a apresentacao leem-nas
+-- sem depender de mais nada.
+CREATE TABLE IF NOT EXISTS project_fotos (
+  id         SERIAL PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  legenda    TEXT,
+  tipo       TEXT NOT NULL DEFAULT 'foto',
+  mime       TEXT NOT NULL,
+  largura    INTEGER,
+  altura     INTEGER,
+  dados      BYTEA NOT NULL,
+  sort       DOUBLE PRECISION NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS project_fotos_idx ON project_fotos (project_id, sort);
+-- tipo: 'foto' | 'planta' | 'simulacao'
