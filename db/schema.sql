@@ -1520,3 +1520,39 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
   RAISE WARNING '[farol] nao foi possivel marcar os eventos para o Google: %', SQLERRM;
 END $$;
+
+-- Obras (28 dez 2026). Uma obra e um projeto como os outros, mas quem a faz
+-- nao e gente da casa: o empreiteiro, o eletricista, o carpinteiro. Por isso
+-- o responsavel na obra e os intervenientes de uma tarefa sao texto livre, e
+-- nao pessoas do agregado. Cada projeto ganha uma fase, uma ordem, uma lista
+-- de material e uma lista de contactos (os do programa valem para os projetos
+-- dele). O manual em PDF e a apresentacao saem daqui (src/obras.js).
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS fase      TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS ordem_txt TEXT;
+ALTER TABLE tasks    ADD COLUMN IF NOT EXISTS executor       TEXT;
+ALTER TABLE tasks    ADD COLUMN IF NOT EXISTS intervenientes TEXT;
+
+CREATE TABLE IF NOT EXISTS project_materiais (
+  id         SERIAL PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  nome       TEXT NOT NULL,
+  quantidade TEXT,
+  quem       TEXT,
+  estado     TEXT NOT NULL DEFAULT 'por_comprar',
+  notas      TEXT,
+  sort       DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_materiais_idx ON project_materiais (project_id, sort);
+-- estado: 'por_comprar' | 'por_orcamentar' | 'encomendado' | 'comprado' | 'na_obra'
+
+CREATE TABLE IF NOT EXISTS project_contactos (
+  id         SERIAL PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  nome       TEXT NOT NULL,
+  papel      TEXT,
+  telefone   TEXT,
+  email      TEXT,
+  notas      TEXT,
+  sort       DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_contactos_idx ON project_contactos (project_id, sort);

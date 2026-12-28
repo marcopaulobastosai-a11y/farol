@@ -961,6 +961,8 @@ viagens.instalar(app, { linhaDoEvento });
 require('./onedrive').instalar(app, { tarefas });
 /* As tarefas agendadas do Claude: Transversal > Tarefas do Claude (3 dez 2026). */
 require('./rotinas').instalar(app);
+// As obras: material, contactos, quem faz o que, e o manual e a apresentacao.
+require('./obras').instalar(app);
 /* Comprovativos da Cupula a pedido, a partir das Tarefas do Claude (5 dez 2026). */
 require('./comprovativos').instalar(app);
 /* Notificacoes push (26 out 2026): src/notificacoes.js. */
