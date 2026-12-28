@@ -49,7 +49,11 @@ const PORT = process.env.PORT || 3000;
 
 /* 5 MB: a importacao do TickTick manda as tarefas aos lotes, com notas e
    passos; o limite por omissao (100 KB) cortava os lotes a meio. */
-app.use(express.json({ limit: '5mb' }));
+/* A importacao de um programa de obras traz as fotos e as plantas dentro do
+   ficheiro, e por isso tem um limite proprio, posto na rota (src/obras.js),
+   ja depois da barreira do login. */
+const corpoJson = express.json({ limit: '5mb' });
+app.use((req, res, next) => (req.path === '/api/obras/importar' ? next() : corpoJson(req, res, next)));
 auth.instalar(app);
 /* Uma hora de cache queria dizer uma hora a ver a versao antiga depois de cada
    deploy - e ninguem se lembra de recarregar a pagina a forca. Com maxAge 0 o
@@ -961,6 +965,8 @@ viagens.instalar(app, { linhaDoEvento });
 require('./onedrive').instalar(app, { tarefas });
 /* As tarefas agendadas do Claude: Transversal > Tarefas do Claude (3 dez 2026). */
 require('./rotinas').instalar(app);
+// As obras: material, contactos, quem faz o que, e o manual e a apresentacao.
+require('./obras').instalar(app);
 /* Comprovativos da Cupula a pedido, a partir das Tarefas do Claude (5 dez 2026). */
 require('./comprovativos').instalar(app);
 /* Notificacoes push (26 out 2026): src/notificacoes.js. */

@@ -236,6 +236,7 @@ function pjMontar(){
   novo.type = 'button';
   novo.id = 'pjNovo';
   bar.appendChild(novo);
+  if (typeof obImportarBotao === 'function') obImportarBotao(bar);
   lista.appendChild(bar);
 
   lista.appendChild(pjFormNovo());
@@ -1198,10 +1199,11 @@ function pjCarregarDetalhe(){
     /* Um programa abre pelos projetos; um projeto abre pelas tarefas. E a aba
        so se corrige quando nao existe no que se abriu. */
     var validas = pjEhPrograma(d.projeto)
-      ? ['projetos', 'tarefas', 'documentos', 'despesas', 'movimentos']
-      : ['tarefas', 'documentos', 'despesas', 'movimentos'];
+      ? ['projetos', 'tarefas', 'documentos', 'despesas', 'movimentos', 'fotos', 'material', 'contactos']
+      : ['tarefas', 'documentos', 'despesas', 'movimentos', 'fotos', 'material', 'contactos'];
     if (validas.indexOf(PJ.aba) < 0) PJ.aba = validas[0];
     pjRenderPagina();
+    if (typeof obCarregar === 'function') obCarregar(pedido);
   });
 }
 
@@ -1258,6 +1260,8 @@ function pjRenderPagina(){
       + '\n\nFechar o programa na mesma?')) return;
     pjGuardar({ status: 'concluido', closed_on: new Date().toISOString().slice(0, 10) });
   });
+  /* O manual em PDF e a apresentacao (obras.js). */
+  if (typeof obBotoes === 'function') obBotoes(top, pr);
   top.appendChild(alternar);
 
   var apagar = el('button', 'btn danger', 'Apagar');
@@ -1303,6 +1307,7 @@ function pjRenderPagina(){
   box.appendChild(notas);
   setTimeout(function(){ pjCrescer(titulo); pjCrescer(notas); }, 0);
 
+  if (typeof obFase === 'function') obFase(box, pr);
   box.appendChild(pjNumeros());
 
   /* ---- corpo: separadores + ficha ---- */
@@ -1402,6 +1407,7 @@ function pjAbas(){
        ['documentos', 'Documentos', d.documentos.length],
        ['despesas', 'Despesas', d.despesas.length]];
   abas.push(['movimentos', 'Movimentos', (d.movimentos || []).length]);
+  if (typeof obAbas === 'function') obAbas(abas);
   abas.forEach(function(x){
     var b = el('button', PJ.aba === x[0] ? 'is-active' : '', x[1] + (x[2] ? ' · ' + x[2] : ''));
     b.type = 'button';
@@ -1424,6 +1430,7 @@ function pjRenderAba(){
   if (PJ.aba === 'tarefas') return pjAbaTarefas(box);
   if (PJ.aba === 'documentos') return pjAbaDocumentos(box);
   if (PJ.aba === 'movimentos') return pjAbaMovimentos(box);
+  if (typeof obAba === 'function' && obAba(box)) return;
   return pjAbaDespesas(box);
 }
 
@@ -1440,7 +1447,7 @@ function pjAbaProjetos(box){
     var corpo = el('div', 'pj-corpo-lin');
     corpo.appendChild(el('span', 'pj-t', f.name));
     var m = el('div', 'pj-m');
-    [areaNome(f.context_id), f.description].filter(Boolean)
+    [typeof obFaseDe === 'function' ? obFaseDe(f.id) : null, areaNome(f.context_id), f.description].filter(Boolean)
       .forEach(function(x){ m.appendChild(el('span', null, x)); });
     if (m.childNodes.length) corpo.appendChild(m);
     var pct = f.tarefas ? Math.round((f.feitas / f.tarefas) * 100) : 0;
@@ -1596,6 +1603,7 @@ function pjLinhaTarefa(t){
   if (t.priority === 'alta') m.appendChild(el('span', null, 'prioridade alta'));
   if (t.status === 'a_espera') m.appendChild(el('span', null, 'à espera'));
   if (t.status === 'cancelada') m.appendChild(el('span', null, 'não farei'));
+  if (typeof obQuem === 'function') obQuem(m, t);
   if (m.childNodes.length) corpo.appendChild(m);
   li.appendChild(corpo);
 
