@@ -317,7 +317,9 @@ function obAbaLista(box, qual, classe, colunas, vazio, dica){
 
 /* ---- importar um programa de obras de um ficheiro ---- */
 function obImportarBotao(bar){
+  if (!bar || bar.querySelector('#obImportar')) return;
   var b = el('button', 'btn small', 'Importar obras');
+  b.id = 'obImportar';
   b.type = 'button';
   b.style.marginLeft = '6px';
   b.title = 'Criar um programa de obras a partir de um ficheiro .json';
@@ -493,3 +495,15 @@ function obAbaFotos(box){
   box.appendChild(largar);
   box.appendChild(f);
 }
+
+/* O ecrã dos Projetos é montado antes de este ficheiro carregar: nessa primeira
+   vez o botão ainda não existe, por isso é posto aqui, quando a barra já está feita. */
+(function(){
+  function por(){
+    var bar = document.querySelector('.pj-bar');
+    if (bar) obImportarBotao(bar);
+  }
+  por();
+  document.addEventListener('DOMContentLoaded', por);
+  window.addEventListener('load', por);
+})();
