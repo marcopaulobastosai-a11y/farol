@@ -182,6 +182,8 @@ var TF_CSS = [
   ".tf-com{padding:7px 0;border-top:1px solid var(--line-soft);font-size:.8125rem;white-space:pre-wrap;color:var(--ink-2)}",
   ".tf-com small{display:block;font-family:var(--mono);font-size:.625rem;color:var(--faint);margin-bottom:2px}",
   ".tf-hist{font-family:var(--mono);font-size:.6875rem;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px}",
+  ".tf-hist-link{cursor:pointer}.tf-hist-link:hover,.tf-hist-link:focus-visible{text-decoration:underline;filter:brightness(.95);outline:none}",
+  ".tf-hist-volta{background:none;border:0;padding:0;color:var(--accent,#2563eb);cursor:pointer;font:inherit;font-size:.8125rem}.tf-hist-volta:hover{text-decoration:underline}",
   ".tf-vazio{padding:3rem 1rem;text-align:center;color:var(--muted);font-size:.875rem}",
   ".tf-pop{position:fixed;z-index:60;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 50px -18px rgba(15,40,40,.5);padding:12px;width:300px;max-width:calc(100vw - 24px)}",
   ".tf-pop .tf-rapidos{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:10px}",
@@ -1078,6 +1080,17 @@ function tfDesfazer(msg, fn){
  * detalhe
  * ------------------------------------------------------------------ */
 
+/* Abrir uma vez passada de uma rotina (ou voltar a rotina). As copias
+   fechadas nao vivem em G.tasks: le-se a tarefa e guarda-se no historico em
+   memoria para o tfAbrir a encontrar (30 dez 2026). */
+function tfAbrirVez(id){
+  if (tfPorId(id) && (G.tasks || []).some(function(x){ return x.id === id; })) return tfAbrir(id);
+  apiGestao('/api/tarefas/' + id).then(function(x){
+    if (!TF.historico.some(function(h){ return h.id === x.id; })) TF.historico.push(x);
+    tfAbrir(x.id);
+  }).catch(function(){ toast('Não deu para abrir essa vez.'); });
+}
+
 function tfAbrir(id){
   TF.aberta = id;
   var t = tfPorId(id);
@@ -1584,6 +1597,17 @@ function tfRenderDetalhe(base){
   sc.appendChild(grid);
   det.appendChild(sc);
 
+  // uma vez passada de uma rotina: caminho de volta para a tarefa recorrente
+  if (t.series_id){
+    var sr = el('div', 'tf-sec');
+    var lk = el('button', 'tf-hist-volta', '↩ Abrir a tarefa recorrente');
+    lk.type = 'button';
+    lk.addEventListener('click', function(ev){ ev.stopPropagation(); tfAbrirVez(t.series_id); });
+    sr.appendChild(el('div', 'tf-lbl', 'Vez de uma rotina'));
+    sr.appendChild(lk);
+    det.appendChild(sr);
+  }
+
   // historico da rotina
   if (t.historico && t.historico.length){
     var sh = el('div', 'tf-sec');
@@ -1592,7 +1616,12 @@ function tfRenderDetalhe(base){
     t.historico.forEach(function(x){
       var dd = x.completed_at ? new Date(x.completed_at) : null;
       var p = pill((x.status === 'cancelada' ? '✕ ' : '✓ ') + (x.due_on ? tfDataTxt(x.due_on) : (dd ? dd.toLocaleDateString('pt-PT') : '')), x.status === 'cancelada' ? '' : 'good');
-      p.title = dd ? 'fechada a ' + dd.toLocaleDateString('pt-PT') : '';
+      p.title = (dd ? 'fechada a ' + dd.toLocaleDateString('pt-PT') + ' · ' : '') + 'abrir esta vez';
+      // cada vez e uma tarefa propria (copia fechada da rotina): abre-a (30 dez 2026)
+      p.classList.add('tf-hist-link');
+      p.setAttribute('role', 'link'); p.tabIndex = 0;
+      p.addEventListener('click', function(ev){ ev.stopPropagation(); tfAbrirVez(x.id, t.id); });
+      p.addEventListener('keydown', function(ev){ if (ev.key === 'Enter'){ ev.preventDefault(); tfAbrirVez(x.id, t.id); } });
       hb.appendChild(p);
     });
     sh.appendChild(hb);
