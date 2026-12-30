@@ -1055,6 +1055,7 @@ function tfFechar(t, estado){
   var rotina = Boolean(t.repeat_rule);
   var feita = estado === 'concluida';
   return tfGravar(t.id, { status: estado }).then(function(){
+    tfDepoisDeFeita(t.id);
     if (rotina){
       var n = tfPorId(t.id);
       var prox = n && !tfFechada(n) ? ' Próxima: ' + tfDataTxt(n.due_on, n.due_time) + '.' : ' A rotina terminou.';
@@ -1064,6 +1065,17 @@ function tfFechar(t, estado){
         function(){ tfGravar(t.id, { status: 'aberta' }); });
     }
   });
+}
+
+/* Feita a tarefa que se abriu do Hoje (pagamento registado, email enviado,
+   concluida): fecha-se o detalhe, volta-se ao Hoje e rele-se tudo, para ela
+   ja nao aparecer na lista (30 dez 2026). */
+function tfDepoisDeFeita(id){
+  if (!TF.doHojeId || TF.doHojeId !== id) return;
+  TF.doHojeId = null;
+  tfFecharDetalhe();
+  if (typeof show === 'function') show('hoje');
+  if (typeof load === 'function') load();
 }
 
 function tfDesfazer(msg, fn){
@@ -1168,7 +1180,7 @@ function tfComecar(id){
 }
 
 function tfFecharDetalhe(){
-  TF.aberta = null; TF.detalhe = null;
+  TF.aberta = null; TF.detalhe = null; TF.doHojeId = null;
   var d = $('tfDet'); if (d){ d.hidden = true; clear(d); }
   $('tf').classList.add('sem-detalhe');
   tfRenderLista();
@@ -2230,6 +2242,7 @@ function tfPagarMesmo(t, v, rotina){
       });
       G = d;
       renderGestao();
+      tfDepoisDeFeita(t.id);
       var n = tfPorId(t.id);
       var falta = !docs.some(function(x){ return x.papel !== 'fatura'; }) ? ' Falta o comprovativo.' : '';
       toast(rotina && n && !tfFechada(n)

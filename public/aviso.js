@@ -335,6 +335,8 @@ function avTarefaId(id){
   var t = typeof tfPorId === 'function' ? tfPorId(id) : null;
   if (!t) return false;
   avFechar();
+  /* Aberta a partir do Hoje: quando ficar feita volta-se ao Hoje relido. */
+  if (window.TF) TF.doHojeId = (document.querySelector('.view.is-active') || {}).id === 'view-hoje' ? id : null;
   tfAbrir(id);
   return true;
 }
