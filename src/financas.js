@@ -1877,7 +1877,9 @@ function instalar(app) {
         set('person_ids', ps.length ? ps : null);
         set('person_id', ps[0] || null);
       }
+      const evAntes = b.event_id !== undefined ? await all('SELECT id, event_id FROM fin_movimentos WHERE id = $1', [m.id]) : null;
       if (sets.length) { vals.push(m.id); await query('UPDATE fin_movimentos SET ' + sets.join(', ') + ' WHERE id = $' + vals.length, vals); }
+      if (evAntes) await require('./viagens').eventoMudou(evAntes, b.event_id || null);
       if (b.person_ids !== undefined || b.person_id !== undefined) cc.refazerPartilhasDe([m.id]).catch(() => {});
       if (b.repres_empresa_id) await representacaoNoBolso([m.id]);
       if (b.categoria_id !== undefined) await cc.categoriaDaMinhaParte(m.id, b.categoria_id || null);
@@ -1932,7 +1934,9 @@ function instalar(app) {
         vals.push(ps[0] || null); sets.push('person_id = $' + vals.length);
       }
       if (!sets.length) return res.json({ feitos: 0 });
+      const evAntes = b.event_id !== undefined ? await all('SELECT id, event_id FROM fin_movimentos WHERE id = ANY($1::int[])', [ids]) : null;
       const r = await all('UPDATE fin_movimentos SET ' + sets.join(', ') + ' WHERE id = ANY($1::int[]) RETURNING id', vals);
+      if (evAntes) await require('./viagens').eventoMudou(evAntes, b.event_id || null);
       if (b.person_ids !== undefined || b.person_id !== undefined) cc.refazerPartilhasDe(ids).catch(() => {});
       if (b.repres_empresa_id) await representacaoNoBolso(ids);
       res.json({ feitos: r.length });

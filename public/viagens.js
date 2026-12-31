@@ -172,7 +172,7 @@ function vgDiaInicial(){
 
 /* ------------------------------ os dados ------------------------------ */
 function vgAceitar(d){
-  VG.d = d; VG.erro = null;
+  VG.d = d; VG.erro = null; VG.lidoEm = Date.now();
   vgEventoNoEcra(d);
   if (d.id) { VG.id = d.id; vgDiaInicial(); }
   vgEscolher();
@@ -899,7 +899,9 @@ function vgEmbrulhar(){
         vgSeparador(bar, a, true);
         box.appendChild(bar);
         box.appendChild(el('div', 'vg'));
-        if (!VG.d) vgCarregar();
+        /* Reler ao entrar: o que se ligou ou tirou do evento nas Financas tem de
+           aparecer logo nas despesas da viagem (31 dez 2026). */
+        if (!VG.d || Date.now() - (VG.lidoEm || 0) > 10000) vgCarregar();
         vgRender();
         if (typeof moTitulo === 'function') moTitulo(a);
       } catch (e) { console.error('[farol] viagens', e); }

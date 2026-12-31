@@ -289,9 +289,30 @@ async function juntarEvento(viagens) {
              FROM events e WHERE e.id = ANY($1::int[])`, [ids]),
     movimentosDosEventos()
   ]);
+  /* O que a pessoa disse nas Financas que NAO e da viagem (31 dez 2026): os
+     movimentos tirados do evento ficam em viagem_mov_nao. A despesa escrita a
+     mao que corresponde a um deles (ou que ja estava casada com ele) deixa de
+     contar aqui - a decisao do banco ganha. */
+  const vids = viagens.filter((v) => v.event_id).map((v) => v.id);
+  const pares = viagens.flatMap((v) => v.itens.filter((i) => i.tipo === 'despesa' && i.movimento_id).map((i) => i.movimento_id));
+  const [naoR, casR] = await Promise.all([
+    query(`SELECT n.viagem_id, m.id, to_char(m.data,'YYYY-MM-DD') AS data, m.valor::float AS valor
+             FROM viagem_mov_nao n JOIN fin_movimentos m ON m.id = n.movimento_id WHERE n.viagem_id = ANY($1::int[])`, [vids]),
+    query('SELECT id, event_id FROM fin_movimentos WHERE id = ANY($1::int[])', [pares])
+  ]);
+  const eventoDe = new Map(casR.rows.map((r) => [r.id, r.event_id]));
   for (const v of viagens) {
     if (!v.event_id) continue;
     v.evento = evs.rows.find((e) => e.id === v.event_id) || null;
+    const nao = naoR.rows.filter((r) => r.viagem_id === v.id);
+    const fora = new Set();
+    v.itens.forEach((i) => {
+      if (i.tipo !== 'despesa' || !i.movimento_id || i.reserva_id) return;
+      const ev = eventoDe.get(i.movimento_id);
+      if (ev !== undefined && ev !== v.event_id) fora.add(i.id);
+    });
+    for (const [item] of casar(v.itens.filter((i) => i.tipo === 'despesa' && !i.movimento_id && !i.reserva_id), nao)) fora.add(item);
+    if (fora.size) v.itens = v.itens.filter((i) => !fora.has(i.id));
     const desp = v.itens.filter((i) => i.tipo === 'despesa');
     const usados = new Set(desp.map((i) => i.movimento_id).filter(Boolean));
     let livres = movs.filter((m) => m.event_id === v.event_id && !usados.has(m.id));
@@ -658,4 +679,24 @@ function instalar(app, deps) {
   })));
 }
 
-module.exports = { instalar, doEvento, _teste: { avaliar, casar, catDaViagem } };
+/* Chamado pelas Financas quando um movimento muda de evento (31 dez 2026):
+   sair do evento de uma viagem fica registado como «nao e desta viagem»;
+   entrar nele apaga esse registo. antes = [{id, event_id}]. */
+async function eventoMudou(antes, novo) {
+  try {
+    await preparar();
+    const novoId = Number(novo) || null;
+    const sai = antes.filter((m) => m.event_id && m.event_id !== novoId);
+    if (sai.length) {
+      await query(`INSERT INTO viagem_mov_nao (viagem_id, movimento_id)
+                   SELECT v.id, x.mid FROM unnest($1::int[], $2::int[]) AS x(mid, ev) JOIN viagens v ON v.event_id = x.ev
+                   ON CONFLICT DO NOTHING`, [sai.map((m) => m.id), sai.map((m) => m.event_id)]);
+    }
+    if (novoId) {
+      await query(`DELETE FROM viagem_mov_nao n USING viagens v
+                    WHERE v.id = n.viagem_id AND v.event_id = $1 AND n.movimento_id = ANY($2::int[])`, [novoId, antes.map((m) => m.id)]);
+    }
+  } catch (e) { console.warn('[farol] viagens: evento do movimento', e.message); }
+}
+
+module.exports = { instalar, doEvento, eventoMudou, _teste: { avaliar, casar, catDaViagem } };

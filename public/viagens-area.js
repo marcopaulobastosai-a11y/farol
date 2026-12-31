@@ -468,6 +468,7 @@ function vaPagina(a, box){
   var corpo = el('div', 'va');
   box.appendChild(corpo);
   if (!VG.d) { corpo.appendChild(el('p', 'va-vazio', 'A ler as viagens…')); if (typeof vgCarregar === 'function' && !VG.aLer) vgCarregar(); return; }
+  if (Date.now() - (VG.lidoEm || 0) > 10000 && typeof vgCarregar === 'function' && !VG.aLer) vgCarregar();
   ({ geral: vaGeral, agenda: vaAgenda, despesas: vaDespesas, documentos: vaDocumentos })[VA.pag](corpo);
 }
 function vaTabs(bar, a){
