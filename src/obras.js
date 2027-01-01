@@ -27,13 +27,36 @@ const limpar = (v) => {
   const s = String(v).trim();
   return s ? s : null;
 };
-const ESTADOS_MATERIAL = ['por_comprar', 'por_orcamentar', 'encomendado', 'comprado', 'na_obra'];
+const ESTADOS_MATERIAL = ['por_comprar', 'por_orcamentar', 'encomendado', 'comprado', 'na_obra',
+  'por_trazer', 'trazido', 'por_fazer', 'por_confirmar', 'feito'];
+/* Os estados em que ja nao ha nada a fazer com a linha. */
+const MATERIAL_PRONTO = ['comprado', 'na_obra', 'trazido', 'feito'];
+const PRIORIDADES = ['essencial', 'importante', 'pode_esperar'];
+const ROTULO_PRIORIDADE = { essencial: 'Essencial', importante: 'Importante', pode_esperar: 'Pode esperar' };
+const CAMPOS_MATERIAL = ['nome', 'quantidade', 'quem', 'estado', 'notas', 'lista', 'divisao', 'categoria',
+  'prioridade', 'medidas', 'preco'];
+/* «1.096,74 €», «1096.74» e «1096» sao o mesmo preco; o que nao se perceber fica vazio. */
+function precoDe(v) {
+  let s = String(v === undefined || v === null ? '' : v).replace(/[^0-9.,]/g, '');
+  if (!s) return null;
+  if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  const n = Number(s);
+  return Number.isFinite(n) && n < 1e8 ? Math.round(n * 100) / 100 : null;
+}
+function valorMaterial(c, v) {
+  if (c === 'estado') return ESTADOS_MATERIAL.includes(v) ? v : 'por_comprar';
+  if (c === 'prioridade') return PRIORIDADES.includes(v) ? v : null;
+  if (c === 'preco') return precoDe(v);
+  return limpar(v);
+}
 const TIPOS_FOTO = ['foto', 'planta', 'simulacao'];
 const MIMES_FOTO = ['image/jpeg', 'image/png'];
 const MAX_FOTO = 3 * 1024 * 1024;
 const ROTULO_MATERIAL = {
   por_comprar: 'Por comprar', por_orcamentar: 'Por orçamentar', encomendado: 'Encomendado',
-  comprado: 'Comprado', na_obra: 'Na obra'
+  comprado: 'Comprado', na_obra: 'Na obra', por_trazer: 'Por trazer', trazido: 'Trazido',
+  por_fazer: 'Por fazer', por_confirmar: 'Por confirmar', feito: 'Feito'
 };
 
 /* ---------------------------------------------------------------------------
@@ -57,7 +80,7 @@ async function ler(id) {
   const donosContactos = [id].concat(pr.tipo === 'programa' ? alvos : (pr.parent_id ? [pr.parent_id] : []));
   const [materiais, contactos, tarefas, fotos] = await Promise.all([
     alvos.length ? all(
-      `SELECT id, project_id, nome, quantidade, quem, estado, notas
+      `SELECT id, project_id, ${CAMPOS_MATERIAL.join(', ')}
          FROM project_materiais WHERE project_id = ANY($1::int[]) ORDER BY sort, id`, [alvos]) : [],
     all(
       `SELECT id, project_id, nome, papel, telefone, email, notas
@@ -122,6 +145,7 @@ async function carregarFotos(m) {
   const por = new Map(linhas.map((l) => [l.id, l.dados]));
   todas.forEach((x) => { x.dados = por.get(x.id) || null; });
 }
+const nomeMaterial = (x) => (x.divisao ? x.divisao + ': ' : '') + x.nome;
 const ROTULO_FOTO = { foto: 'Foto', planta: 'Planta', simulacao: 'Simulação' };
 const legendaDe = (x) => [ROTULO_FOTO[x.tipo] || 'Foto', x.legenda].filter(Boolean).join(': ');
 
@@ -276,13 +300,40 @@ async function manualPdf(m) {
   partir(m.titulo, B, 30, LARG).forEach((l) => {
     pag.drawText(l, { x: ME, y: yc, size: 30, font: B, color: rgb(1, 1, 1) }); yc -= 38;
   });
-  pag.drawText(limpo(m.pessoa ? 'Trabalhos de ' + m.pessoa : 'Manual de obra'),
+  pag.drawText(limpo(m.lista ? m.lista.nome : m.pessoa ? 'Trabalhos de ' + m.pessoa : 'Manual de obra'),
     { x: ME, y: yc - 6, size: 14, font: F, color: AMBAR });
   yc -= 44;
   partir(m.descricao, F, 11, LARG * 0.8).slice(0, 6).forEach((l) => {
     pag.drawText(l, { x: ME, y: yc, size: 11, font: F, color: rgb(0.9, 0.92, 0.95) }); yc -= 16;
   });
   pag.drawText(limpo('Farol · ' + m.feito), { x: ME, y: MB, size: 10, font: F, color: rgb(0.56, 0.6, 0.7) });
+
+  const rodape = () => doc.getPages().forEach((p, i) => {
+    if (!i) return;
+    p.drawText(limpo(m.titulo), { x: ME, y: 30, size: 8, font: F, color: CINZA });
+    const num = String(i + 1);
+    p.drawText(num, { x: W - MD - F.widthOfTextAtSize(num, 8), y: 30, size: 8, font: F, color: CINZA });
+  });
+
+  /* ---- so uma lista (a do carpinteiro, a de compras): sem indice nem obras ---- */
+  if (m.lista) {
+    titulo(m.lista.nome);
+    texto(m.lista.linhas.length + (m.lista.linhas.length === 1 ? ' linha.' : ' linhas.'), { cor: CINZA });
+    const divisoes = [];
+    m.lista.linhas.forEach((x) => { if (divisoes.indexOf(x.divisao || '') < 0) divisoes.push(x.divisao || ''); });
+    const medidas = m.lista.linhas.some((x) => x.medidas);
+    divisoes.forEach((dv) => {
+      titulo(dv || 'Sem divisão', 3);
+      tabela(['Feito', 'O quê', medidas ? 'Medidas' : 'Quantidade', medidas ? 'Estado' : 'Prioridade', 'Notas'],
+        m.lista.linhas.filter((x) => (x.divisao || '') === dv).map((x) => [
+          MATERIAL_PRONTO.includes(x.estado), x.nome, (medidas ? x.medidas : x.quantidade) || '',
+          (medidas ? ROTULO_MATERIAL[x.estado] : ROTULO_PRIORIDADE[x.prioridade]) || '', x.notas || '']),
+        [0.07, 0.28, 0.2, 0.14, 0.31], [true]);
+    });
+    rodape();
+    doc.setTitle(limpo(m.lista.nome));
+    return Buffer.from(await doc.save());
+  }
 
   /* ---- indice: a pagina fica reservada e escreve-se no fim ---- */
   const pagIndice = doc.addPage([W, H]);
@@ -311,7 +362,7 @@ async function manualPdf(m) {
       if (o.materiais.length) {
         titulo('Lista de material', 3);
         tabela(['Material', 'Quantidade', 'Quem indica', 'Estado'],
-          o.materiais.map((x) => [x.nome, x.quantidade || '', x.quem || '', ROTULO_MATERIAL[x.estado] || x.estado || '']),
+          o.materiais.map((x) => [nomeMaterial(x), x.quantidade || '', x.quem || '', ROTULO_MATERIAL[x.estado] || x.estado || '']),
           [0.4, 0.2, 0.22, 0.18]);
       }
       const nomes = [];
@@ -336,7 +387,7 @@ async function manualPdf(m) {
   /* ---- listas completas ---- */
   const todoMaterial = [];
   m.obras.forEach((o) => o.materiais.forEach((x) => todoMaterial.push(
-    [o.nome, x.nome, x.quantidade || '', ROTULO_MATERIAL[x.estado] || x.estado || ''])));
+    [o.nome, nomeMaterial(x), x.quantidade || '', ROTULO_MATERIAL[x.estado] || x.estado || ''])));
   if (todoMaterial.length) {
     titulo('Lista de material completa');
     tabela(['Obra', 'Material', 'Quantidade', 'Estado'], todoMaterial, [0.3, 0.36, 0.18, 0.16]);
@@ -370,12 +421,7 @@ async function manualPdf(m) {
   });
 
   /* ---- rodape em todas as paginas menos a capa ---- */
-  doc.getPages().forEach((p, i) => {
-    if (!i) return;
-    p.drawText(limpo(m.titulo), { x: ME, y: 30, size: 8, font: F, color: CINZA });
-    const num = String(i + 1);
-    p.drawText(num, { x: W - MD - F.widthOfTextAtSize(num, 8), y: 30, size: 8, font: F, color: CINZA });
-  });
+  rodape();
   doc.setTitle(limpo(m.titulo));
   return Buffer.from(await doc.save());
 }
@@ -489,7 +535,7 @@ async function apresentacao(m) {
       fotos(o.nome + ': fotos e plantas', o.fotos);
       if (o.materiais.length) {
         tabelas(o.nome + ': lista de material', ['Material', 'Quantidade', 'Quem indica', 'Estado'],
-          o.materiais.map((x) => [x.nome, x.quantidade || '', x.quem || '', ROTULO_MATERIAL[x.estado] || x.estado || '']),
+          o.materiais.map((x) => [nomeMaterial(x), x.quantidade || '', x.quem || '', ROTULO_MATERIAL[x.estado] || x.estado || '']),
           [0.42, 0.2, 0.2, 0.18]);
       }
       if (o.tarefas.length) {
@@ -681,12 +727,12 @@ function instalar(app) {
   /* O material e os contactos sao duas listas com a mesma vida: acrescentar,
      corrigir, tirar. */
   const listas = {
-    materiais: { tabela: 'project_materiais', campos: ['nome', 'quantidade', 'quem', 'estado', 'notas'] },
+    materiais: { tabela: 'project_materiais', campos: CAMPOS_MATERIAL },
     contactos: { tabela: 'project_contactos', campos: ['nome', 'papel', 'telefone', 'email', 'notas'] }
   };
   Object.keys(listas).forEach((qual) => {
     const L = listas[qual];
-    const valor = (c, v) => (c === 'estado' ? (ESTADOS_MATERIAL.includes(v) ? v : 'por_comprar') : limpar(v));
+    const valor = qual === 'materiais' ? valorMaterial : (_c, v) => limpar(v);
     app.post('/api/obras/:id/' + qual, async (req, res) => {
       const id = idDe(req), b = req.body || {};
       if (!id) return res.status(400).json({ error: 'Projeto inválido.' });
@@ -727,6 +773,68 @@ function instalar(app) {
         res.json({ ok: true });
       } catch (err) { mal(res, err, 'Não foi possível apagar.'); }
     });
+  });
+
+  /* Uma lista inteira de uma vez. O que ja la estiver com o mesmo nome, na
+     mesma lista e na mesma divisao salta-se: importar duas vezes nao duplica. */
+  app.post('/api/obras/:id/materiais/importar', async (req, res) => {
+    const id = idDe(req);
+    const linhas = (Array.isArray(req.body && req.body.materiais) ? req.body.materiais : [])
+      .filter((x) => x && limpar(x.nome));
+    if (!id) return res.status(400).json({ error: 'Projeto inválido.' });
+    if (!linhas.length) return res.status(400).json({ error: 'O ficheiro não tem linhas.' });
+    const cli = await pool.connect();
+    try {
+      await cli.query('BEGIN');
+      const pr = (await cli.query(
+        "SELECT tipo FROM projects WHERE id = $1 AND origin = 'real' FOR UPDATE", [id])).rows[0];
+      if (!pr || pr.tipo === 'programa') {
+        await cli.query('ROLLBACK');
+        return res.status(pr ? 400 : 404).json({ error: pr
+          ? 'O material entra em cada projeto, não no programa.' : 'Projeto não encontrado.' });
+      }
+      const chave = (x) => [x.nome, x.lista, x.divisao].map((s) => (limpar(s) || '').toLowerCase()).join('|');
+      const ja = new Set((await cli.query(
+        'SELECT nome, lista, divisao FROM project_materiais WHERE project_id = $1', [id])).rows.map(chave));
+      let n = Number((await cli.query(
+        'SELECT COALESCE(max(sort),0) AS n FROM project_materiais WHERE project_id = $1', [id])).rows[0].n);
+      let novas = 0;
+      for (const x of linhas) {
+        if (ja.has(chave(x))) continue;
+        ja.add(chave(x));
+        n += 1; novas += 1;
+        await cli.query(
+          `INSERT INTO project_materiais (project_id, ${CAMPOS_MATERIAL.join(', ')}, sort)
+           VALUES ($1, ${CAMPOS_MATERIAL.map((_c, i) => '$' + (i + 2)).join(', ')}, $${CAMPOS_MATERIAL.length + 2})`,
+          [id].concat(CAMPOS_MATERIAL.map((c) => valorMaterial(c, x[c])), [n]));
+      }
+      await cli.query('COMMIT');
+      res.status(201).json({ novas, repetidas: linhas.length - novas });
+    } catch (err) {
+      await cli.query('ROLLBACK').catch(() => {});
+      mal(res, err, 'Não foi possível importar a lista.');
+    } finally { cli.release(); }
+  });
+
+  /* Uma lista em PDF, para levar ou para mandar a quem a faz. ?falta=1 deixa
+     de fora o que ja esta comprado, trazido ou feito. */
+  app.get('/api/obras/:id/lista.pdf', async (req, res) => {
+    const id = idDe(req);
+    if (!id) return res.status(400).json({ error: 'Projeto inválido.' });
+    try {
+      const d = await ler(id);
+      if (!d) return res.status(404).json({ error: 'Projeto não encontrado.' });
+      const qual = limpar(req.query.lista);
+      const m = montar(d, {});
+      m.lista = { nome: qual || 'Lista de material', linhas: d.materiais
+        .filter((x) => !qual || x.lista === qual)
+        .filter((x) => !req.query.falta || !MATERIAL_PRONTO.includes(x.estado)) };
+      const buf = await manualPdf(m);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="' + nomeFicheiro(m.lista.nome) + '.pdf"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buf);
+    } catch (err) { mal(res, err, 'Não foi possível fazer o ficheiro.'); }
   });
 
   /* As fotos e as plantas. Chegam ja reduzidas pelo browser, em base64. */

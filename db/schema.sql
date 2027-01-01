@@ -1544,6 +1544,19 @@ CREATE TABLE IF NOT EXISTS project_materiais (
 );
 CREATE INDEX IF NOT EXISTS project_materiais_idx ON project_materiais (project_id, sort);
 -- estado: 'por_comprar' | 'por_orcamentar' | 'encomendado' | 'comprado' | 'na_obra'
+--         'por_trazer' | 'trazido' | 'por_fazer' | 'por_confirmar' | 'feito'
+
+-- A lista de compras da casa (1 jan 2027). O material de um projeto passa a
+-- servir tambem para as compras e para a mudanca: cada linha diz a que lista
+-- pertence (comprar, trazer de outra casa, mandar fazer), em que divisao fica
+-- e com que prioridade. A linha sem lista e material de obra, como ate aqui.
+ALTER TABLE project_materiais ADD COLUMN IF NOT EXISTS lista      TEXT;
+ALTER TABLE project_materiais ADD COLUMN IF NOT EXISTS divisao    TEXT;
+ALTER TABLE project_materiais ADD COLUMN IF NOT EXISTS categoria  TEXT;
+ALTER TABLE project_materiais ADD COLUMN IF NOT EXISTS prioridade TEXT;
+ALTER TABLE project_materiais ADD COLUMN IF NOT EXISTS medidas    TEXT;
+ALTER TABLE project_materiais ADD COLUMN IF NOT EXISTS preco      NUMERIC(10,2);
+-- prioridade: 'essencial' | 'importante' | 'pode_esperar'; preco: por unidade
 
 CREATE TABLE IF NOT EXISTS project_contactos (
   id         SERIAL PRIMARY KEY,
