@@ -27,6 +27,10 @@
  * (google_calendarios): completos, ou so como «Ocupado» - o do trabalho, em
  * que interessa saber que a hora esta tomada e nao o que e.
  *
+ * Um evento profissional leva ainda o email do trabalho de quem vai
+ * (people.email_trabalho) como convidado dessa copia: a Google manda o
+ * convite e a hora fica tambem tomada no calendario da empresa (1 jan 2027).
+ *
  * Credenciais: GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET, os mesmos do login e
  * do envio de email. No Google Cloud é preciso ativar a Calendar API, juntar
  * o âmbito ao ecrã de consentimento e acrescentar o redirecionamento
@@ -285,6 +289,16 @@ async function sincronizarTodas() {
   }
 }
 
+/* As areas do emprego: a que tem o papel de «sitio onde trabalha» e a area
+   geral por cima dela. As empresas dele, ao lado, nao contam. */
+const AREAS_TRABALHO = `SELECT id FROM contexts WHERE papel = 'empregador'
+  UNION SELECT parent_id FROM contexts WHERE papel = 'empregador' AND parent_id IS NOT NULL`;
+/* Um evento (e) que deve ir ao calendario do trabalho: o que se escolheu na
+   janela ou, sem escolha, a area. O que ja passou nao manda convites. */
+const E_TRABALHO = `(COALESCE(e.trabalho, COALESCE(e.context_id IN (${AREAS_TRABALHO}), FALSE))
+  AND NOT COALESCE(e.nao_util, FALSE)
+  AND (COALESCE(e.ends_on, e.day) >= CURRENT_DATE OR COALESCE(e.repete, '') = 'anual'))`;
+
 /* Todos os eventos da Agenda vão para o Google de cada pessoa que vai (12 dez
    2026). O espelhar corre quando se grava na janela; isto apanha o resto: os
    eventos criados por outros caminhos (caixa de entrada, captura, rotinas),
@@ -298,13 +312,19 @@ async function reconciliar() {
     `SELECT DISTINCT e.id, e.day
        FROM events e
        JOIN event_people ep ON ep.event_id = e.id
+       JOIN people p ON p.id = ep.person_id
        JOIN google_contas g ON g.person_id = ep.person_id
       WHERE e.origin = 'real' AND e.no_google
         AND NOT COALESCE(e.nao_util, FALSE)
         AND (e.day >= CURRENT_DATE - 30 OR e.ends_on >= CURRENT_DATE OR e.repete = 'anual')
         AND (g.escopos ~ 'auth/calendar\\.events' OR g.escopos ~ 'auth/calendar(\\s|$)')
-        AND NOT EXISTS (SELECT 1 FROM event_google eg
-                         WHERE eg.event_id = e.id AND eg.person_id = ep.person_id)
+        AND (NOT EXISTS (SELECT 1 FROM event_google eg
+                          WHERE eg.event_id = e.id AND eg.person_id = ep.person_id)
+             /* Ou ja la esta, mas falta o convite para o trabalho. */
+             OR (p.email_trabalho IS NOT NULL AND ${E_TRABALHO}
+                 AND EXISTS (SELECT 1 FROM event_google eg
+                              WHERE eg.event_id = e.id AND eg.person_id = ep.person_id
+                                AND eg.convidado IS DISTINCT FROM p.email_trabalho)))
       ORDER BY e.day
       LIMIT $1`, [RECONCILIAR_MAX])).map((r) => r.id);
   let feitos = 0;
@@ -405,54 +425,94 @@ async function pedidoGoogle(pessoaId, metodo, caminho, corpo) {
   return j;
 }
 
+/* Os convidados da copia, com o email do trabalho la dentro (ou sem ele).
+   Le primeiro o que la esta: a lista que se manda substitui a outra, e quem
+   ele tenha convidado a mao no Google tem de ficar. Devolve null quando nao
+   ha nada a mudar. */
+function convidadosCom(atuais, conta, quer, antigo) {
+  const igual = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+  let l = (atuais || []).slice();
+  const antes = l.length;
+  if (antigo && !igual(antigo, quer)) l = l.filter((x) => !igual(x.email, antigo));
+  let mudou = l.length !== antes;
+  if (quer && !l.some((x) => igual(x.email, quer))) {
+    if (conta && !l.some((x) => igual(x.email, conta))) l.push({ email: conta, responseStatus: 'accepted' });
+    l.push({ email: quer });
+    mudou = true;
+  }
+  if (mudou && !quer && l.every((x) => igual(x.email, conta))) l = [];
+  return mudou ? l : null;
+}
+
 /* Poe o Google de cada pessoa que vai igual ao evento do Farol: cria a copia
    que falta, corrige a que existe, tira a de quem deixou de ir (ou de todos,
    se o evento deixou de ir para o Google). Devolve o que fez, para a janela
    o dizer. Nunca rebenta: um Google em baixo nao impede gravar no Farol. */
 async function espelhar(eventId) {
-  const fora = { copiados: [], sem_licenca: [], falhas: [] };
+  const fora = { copiados: [], sem_licenca: [], falhas: [], trabalho: [] };
   if (!configurado()) return fora;
   const ev = (await all(
     `SELECT id, to_char(day,'YYYY-MM-DD') AS day, at, title, detail, duration_min,
-            to_char(ends_on,'YYYY-MM-DD') AS ends_on, location, no_google, origin, repete
-       FROM events WHERE id = $1`, [eventId]))[0];
+            to_char(ends_on,'YYYY-MM-DD') AS ends_on, location, no_google, origin, repete,
+            ${E_TRABALHO} AS e_trabalho,
+            (COALESCE(ends_on, day) < CURRENT_DATE AND COALESCE(repete, '') <> 'anual') AS ja_passou
+       FROM events e WHERE id = $1`, [eventId]))[0];
   if (!ev || ev.origin !== 'real') return fora;
   const quem = ev.no_google ? await all(
-    `SELECT p.id, p.name, g.escopos FROM event_people ep
+    `SELECT p.id, p.name, p.email_trabalho, g.escopos, g.email AS conta FROM event_people ep
        JOIN people p ON p.id = ep.person_id
        LEFT JOIN google_contas g ON g.person_id = p.id
       WHERE ep.event_id = $1 ORDER BY p.sort, p.id`, [eventId]) : [];
   const alvo = quem.filter((p) => p.escopos && podeEscrever(p.escopos));
   quem.filter((p) => !(p.escopos && podeEscrever(p.escopos))).forEach((p) => fora.sem_licenca.push(p.name));
-  const ja = new Map((await all('SELECT person_id, google_id FROM event_google WHERE event_id = $1', [eventId]))
-    .map((x) => [x.person_id, x.google_id]));
+  const ja = new Map((await all('SELECT person_id, google_id, convidado, marca FROM event_google WHERE event_id = $1', [eventId]))
+    .map((x) => [x.person_id, x]));
   const corpo = corpoGoogle(ev);
+  const marca = crypto.createHash('md5').update(JSON.stringify(corpo)).digest('hex');
 
   for (const p of alvo) {
     try {
-      const gid = ja.get(p.id);
+      const copia = ja.get(p.id);
+      const quer = ev.e_trabalho && p.email_trabalho ? p.email_trabalho : null;
       let feito = null;
-      if (gid) {
-        try { feito = await pedidoGoogle(p.id, 'PATCH', '/' + encodeURIComponent(gid), corpo); }
+      if (copia) {
+        const cam = '/' + encodeURIComponent(copia.google_id);
+        try {
+          const c = Object.assign({}, corpo);
+          let avisar = Boolean(copia.convidado && copia.marca !== marca);
+          if (quer || copia.convidado) {
+            const la = await pedidoGoogle(p.id, 'GET', cam);
+            /* Apagada no Google: volta a criar-se, como com o 404. */
+            if (la.status === 'cancelled') { const e = new Error('apagada'); e.status = 410; throw e; }
+            /* Num evento que ja passou, o convite fica como estava. */
+            const l = quer || !ev.ja_passou ? convidadosCom(la.attendees, p.conta, quer, copia.convidado) : null;
+            if (l) { c.attendees = l; avisar = true; }
+          }
+          feito = await pedidoGoogle(p.id, 'PATCH', cam + (avisar ? '?sendUpdates=all' : ''), c);
+        }
         catch (err) { if (err.status !== 404 && err.status !== 410) throw err; }   /* apagada la: volta a criar-se */
       }
       if (!feito) {
-        feito = await pedidoGoogle(p.id, 'POST', '', corpo);
-        await query(
-          `INSERT INTO event_google (event_id, person_id, google_id) VALUES ($1,$2,$3)
-           ON CONFLICT (event_id, person_id) DO UPDATE SET google_id = EXCLUDED.google_id`,
-          [eventId, p.id, String(feito.id)]);
+        feito = await pedidoGoogle(p.id, 'POST', quer ? '?sendUpdates=all' : '',
+          quer ? Object.assign({}, corpo, { attendees: convidadosCom([], p.conta, quer, null) }) : corpo);
       }
+      const convidado = quer || (ev.ja_passou && copia ? copia.convidado : null);
+      await query(
+        `INSERT INTO event_google (event_id, person_id, google_id, convidado, marca) VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (event_id, person_id) DO UPDATE
+           SET google_id = EXCLUDED.google_id, convidado = EXCLUDED.convidado, marca = EXCLUDED.marca`,
+        [eventId, p.id, String(feito.id), convidado, marca]);
       fora.copiados.push(p.name);
+      if (quer) fora.trabalho.push(p.name);
     } catch (err) {
       fora.falhas.push(p.name + ': ' + err.message);
     }
     ja.delete(p.id);
   }
   /* Quem ficou em `ja` ja nao devia ter copia. */
-  for (const [pid, gid] of ja) {
+  for (const [pid, x] of ja) {
     try {
-      await pedidoGoogle(pid, 'DELETE', '/' + encodeURIComponent(gid));
+      await pedidoGoogle(pid, 'DELETE', '/' + encodeURIComponent(x.google_id) + (x.convidado ? '?sendUpdates=all' : ''));
       await query('DELETE FROM event_google WHERE event_id = $1 AND person_id = $2', [eventId, pid]);
     } catch (err) { fora.falhas.push('tirar a cópia: ' + err.message); }
   }
@@ -462,9 +522,10 @@ async function espelhar(eventId) {
 /* Antes de apagar um evento do Farol, apagar as copias dele no Google. */
 async function apagarCopias(eventId) {
   if (!configurado()) return;
-  const copias = await all('SELECT person_id, google_id FROM event_google WHERE event_id = $1', [eventId]);
+  const copias = await all('SELECT person_id, google_id, convidado FROM event_google WHERE event_id = $1', [eventId]);
   for (const c of copias) {
-    try { await pedidoGoogle(c.person_id, 'DELETE', '/' + encodeURIComponent(c.google_id)); }
+    /* Com convite para o trabalho, o cancelamento tem de la chegar. */
+    try { await pedidoGoogle(c.person_id, 'DELETE', '/' + encodeURIComponent(c.google_id) + (c.convidado ? '?sendUpdates=all' : '')); }
     catch (err) { console.warn('[farol] apagar cópia no Google:', err.message); }
   }
 }
@@ -480,12 +541,13 @@ function instalar(app) {
     try {
       if (req.query.pessoa) return res.json(await estadoDe(Number(req.query.pessoa)));
       const contas = await all(
-        `SELECT g.person_id, p.name, g.email, g.erro, g.escopos,
+        `SELECT g.person_id, p.name, g.email, g.erro, g.escopos, p.email_trabalho,
                 to_char(g.lido_em, 'YYYY-MM-DD"T"HH24:MI') AS lido_em,
                 (extract(epoch from g.lido_em) * 1000)::bigint::text AS lido_ms
            FROM google_contas g JOIN people p ON p.id = g.person_id ORDER BY p.sort, p.id`);
       contas.forEach((c) => { c.escrever = podeEscrever(c.escopos); delete c.escopos; });
-      res.json({ configurado: configurado(), contas });
+      const areas = (await all(AREAS_TRABALHO)).map((r) => r.id);
+      res.json({ configurado: configurado(), contas, areas_trabalho: areas });
     } catch (err) { falha(res, err, 'GET google/estado'); }
   });
 

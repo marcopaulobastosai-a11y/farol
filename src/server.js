@@ -141,9 +141,11 @@ app.get('/api/bootstrap', async (_req, res) => {
                   e.remind_min, e.tentative, e.repete, e.nao_util, e.financas,
                   /* A Agenda (4 out): de onde veio, se e so «ocupado» e em
                      que calendarios Google tem copia. */
-                  e.origin, e.google_pessoa, e.ocupado, e.no_google,
+                  e.origin, e.google_pessoa, e.ocupado, e.no_google, e.trabalho,
                   ARRAY(SELECT eg.person_id FROM event_google eg
                          WHERE eg.event_id = e.id ORDER BY eg.person_id) AS no_google_de,
+                  ARRAY(SELECT eg.person_id FROM event_google eg
+                         WHERE eg.event_id = e.id AND eg.convidado IS NOT NULL) AS no_trabalho_de,
                   /* Quem vai: a janela do evento marca-os, a linha mostra-os. */
                   ARRAY(SELECT ep.person_id FROM event_people ep
                          WHERE ep.event_id = e.id ORDER BY ep.person_id) AS pessoas,
@@ -743,6 +745,8 @@ function extrasDoEvento(b) {
   if (b.tentative !== undefined) out.push(['tentative', Boolean(b.tentative)]);
   /* Pôr uma copia no calendario Google de quem vai (google.espelhar). */
   if (b.no_google !== undefined) out.push(['no_google', Boolean(b.no_google)]);
+  /* Ir tambem ao calendario do trabalho; null = conforme a area. */
+  if (b.trabalho !== undefined) out.push(['trabalho', b.trabalho === null ? null : Boolean(b.trabalho)]);
   /* Todos os anos no mesmo dia - os aniversarios de quem nao e da casa. */
   if (b.repete !== undefined) out.push(['repete', b.repete === 'anual' ? 'anual' : null]);
   /* Feriado: dia nao util, pintado na Agenda como o fim de semana. */
@@ -782,9 +786,11 @@ async function linhaDoEvento(id) {
     `SELECT e.id, to_char(e.day,'YYYY-MM-DD') AS day, e.at, e.title, e.calendar, e.detail, e.context_id,
             e.duration_min, to_char(e.ends_on,'YYYY-MM-DD') AS ends_on, e.location,
             e.remind_min, e.tentative, e.repete, e.nao_util, e.financas,
-            e.origin, e.google_pessoa, e.ocupado, e.no_google,
+            e.origin, e.google_pessoa, e.ocupado, e.no_google, e.trabalho,
             ARRAY(SELECT eg.person_id FROM event_google eg
                    WHERE eg.event_id = e.id ORDER BY eg.person_id) AS no_google_de,
+                  ARRAY(SELECT eg.person_id FROM event_google eg
+                         WHERE eg.event_id = e.id AND eg.convidado IS NOT NULL) AS no_trabalho_de,
             ARRAY(SELECT ep.person_id FROM event_people ep
                    WHERE ep.event_id = e.id ORDER BY ep.person_id) AS pessoas,
             COALESCE((SELECT json_agg(json_build_object('id', i.document_id, 'papel', i.papel)

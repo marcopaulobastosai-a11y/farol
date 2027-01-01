@@ -1588,3 +1588,14 @@ CREATE TABLE IF NOT EXISTS project_fotos (
 );
 CREATE INDEX IF NOT EXISTS project_fotos_idx ON project_fotos (project_id, sort);
 -- tipo: 'foto' | 'planta' | 'simulacao'
+
+-- O calendario do trabalho (1 jan 2027, pedido do Marco): um evento
+-- profissional vai tambem, por convite, ao email do trabalho de quem vai. O
+-- convidado fica na copia que o Farol ja poe no Google dessa pessoa, e e a
+-- Google que manda o convite, as correcoes e o cancelamento.
+-- events.trabalho: NULL = conforme a area (a do emprego); TRUE/FALSE = o que
+-- se escolheu na janela do evento.
+ALTER TABLE people ADD COLUMN IF NOT EXISTS email_trabalho TEXT;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS trabalho BOOLEAN;
+ALTER TABLE event_google ADD COLUMN IF NOT EXISTS convidado TEXT;
+ALTER TABLE event_google ADD COLUMN IF NOT EXISTS marca TEXT;

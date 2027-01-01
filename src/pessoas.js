@@ -40,7 +40,7 @@ const LIGACOES = [
 const COLUNAS = `id, code, name, full_name, role, kind, can_own_tasks, color, initials, note,
                  in_household, active, sort, origin,
                  (avatar IS NOT NULL) AS tem_avatar, avatar_em,
-                 to_char(birth_on, 'YYYY-MM-DD') AS birth_on, phone, email, address,
+                 to_char(birth_on, 'YYYY-MM-DD') AS birth_on, phone, email, email_trabalho, address,
                  nif, sns, id_doc_tipo, id_doc_numero,
                  to_char(id_doc_validade, 'YYYY-MM-DD') AS id_doc_validade,
                  emerg_nome, emerg_tel, conta_email, responsavel_id, detalhes,
@@ -102,6 +102,12 @@ async function dadosDoCorpo(id, c, kind) {
     const e = limpar(c.email) ? limpar(c.email).toLowerCase() : null;
     if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error('O email não parece um email.');
     por('email', e);
+  }
+  /* Para onde vao os convites dos eventos profissionais (src/google.js). */
+  if (c.email_trabalho !== undefined) {
+    const e = limpar(c.email_trabalho) ? limpar(c.email_trabalho).toLowerCase() : null;
+    if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) throw new Error('O email do trabalho não parece um email.');
+    por('email_trabalho', e);
   }
   if (c.nif !== undefined) {
     const n = soDigitos(c.nif) || null;
