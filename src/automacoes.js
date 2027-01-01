@@ -130,7 +130,12 @@ function instalar(app) {
       const tipo = /^[a-z0-9-]+$/.test(String(req.query.tipo || '')) ? String(req.query.tipo) : 'extratos';
       const r = await all(`SELECT t.id, t.title, t.automacao, to_char(t.due_on,'YYYY-MM-DD') AS due_on
           FROM tasks t
-         WHERE t.automacao IS NOT NULL AND t.origin = 'real' AND t.status = 'em_curso'
+         WHERE t.automacao IS NOT NULL AND t.origin = 'real'
+           AND (t.status = 'em_curso'
+                /* 1 jan 2027: o SAF-T e a fatura M365 nao precisam de login do
+                   Marco, por isso arrancam sozinhos quando chega o prazo. */
+                OR ($1 IN ('saft', 'm365') AND t.status = 'aberta' AND t.due_on IS NOT NULL
+                    AND t.due_on <= (now() AT TIME ZONE 'Europe/Lisbon')::date))
            AND (t.automacao = $1 OR t.automacao LIKE $1 || ':%')
            AND NOT EXISTS (SELECT 1 FROM automacao_disparos d WHERE d.task_id = t.id
                             AND d.prazo IS NOT DISTINCT FROM t.due_on AND d.resultado = 'assumida')
@@ -148,6 +153,8 @@ function instalar(app) {
       if (ja.length && !(req.body && req.body.forcar)) return res.status(409).json({ error: 'Já assumida neste prazo.' });
       await query('INSERT INTO automacao_disparos (task_id, automacao, prazo, resultado, sessao) VALUES ($1,$2,$3,\'assumida\',$4)',
         [t.id, t.automacao, t.due_on, (req.body && req.body.sessao) || null]);
+      /* Quem arrancou sozinho pelo prazo fica «em execucao», como se o Marco o tivesse posto. */
+      await query(`UPDATE tasks SET status = 'em_curso', updated_at = now() WHERE id = $1 AND status = 'aberta'`, [t.id]);
       res.json({ ok: true, task_id: t.id, automacao: t.automacao, portal: PORTAIS[t.automacao], due_on: t.due_on });
     } catch (e) { res.status(500).json({ error: e.message }); }
   });
