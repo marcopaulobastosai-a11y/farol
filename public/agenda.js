@@ -846,6 +846,7 @@ function agDetalheItem(box, x){
   h += '<dt>De onde</dt><dd>' + agEsc(agOrigem(x));
   if (x.ev && x.ev.origin === 'real' && (x.ev.no_google_de || []).length){
     h += '<br><small style="color:var(--muted)">Também no Google de ' + agEsc(x.ev.no_google_de.map(function(id){ var p = agPessoa(id); return p ? p.name : ''; }).filter(Boolean).join(', ')) + '</small>';
+    if ((x.ev.no_trabalho_de || []).length) h += '<br><small style="color:var(--muted)">Enviado também para o email do trabalho</small>';
   }
   h += '</dd>';
   if (x.notas && x.tipo !== 'aniversario') h += '<dt>Notas</dt><dd style="white-space:pre-wrap">' + agEsc(x.notas) + '</dd>';

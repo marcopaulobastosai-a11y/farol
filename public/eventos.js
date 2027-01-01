@@ -319,6 +319,7 @@ function evjAvisoTxt(dia, hora, remind){
 
 /* As contas Google de cada pessoa: quem pode receber copias. */
 var EVJ_CONTAS = null;
+var EVJ_AREAS_T = [];
 function evjContasGoogle(){
   if (window.AG && AG.google && Object.keys(AG.google).length) return AG.google;
   return EVJ_CONTAS;
@@ -327,6 +328,7 @@ function evjLerContas(depois){
   if (typeof apiGestao !== 'function') return;
   apiGestao('/api/google/estado').then(function(r){
     EVJ_CONTAS = {};
+    EVJ_AREAS_T = (r && r.areas_trabalho) || [];
     ((r && r.contas) || []).forEach(function(c){ EVJ_CONTAS[c.person_id] = c; });
     if (depois) depois();
   }).catch(function(){});
@@ -335,6 +337,7 @@ function evjGoogleTxt(g){
   if (!g) return '';
   var t = [];
   if (g.copiados && g.copiados.length) t.push('No Google de ' + g.copiados.join(', ') + '.');
+  if (g.trabalho && g.trabalho.length) t.push('Segue também para o email do trabalho.');
   if (g.falhas && g.falhas.length) t.push('O Google falhou: ' + g.falhas.join('; ') + '.');
   return t.length ? ' ' + t.join(' ') : '';
 }
@@ -565,10 +568,41 @@ function evJanela(ev, opts){
     dG.textContent = [vai.length ? 'Vai para o Google de ' + vai.join(', ') + '.' : '',
       sem.length ? 'Não vai para: ' + sem.join(', ') + ' — liga ou renova na ficha da pessoa.' : ''].filter(Boolean).join(' ');
   }
-  pes.addEventListener('click', function(){ setTimeout(acertarG, 0); });
-  cG.addEventListener('change', acertarG);
-  evjLerContas(acertarG);
-  acertarG();
+  /* O calendario do trabalho (1 jan 2027): um evento profissional segue por
+     convite para o email do trabalho de quem vai. Sem se mexer, decide a
+     area; mexendo, fica o que se escolheu. */
+  var wT = el('div'); wT.style.marginTop = '10px';
+  var lT = el('label', 'evj-chk'); var cT = el('input'); cT.type = 'checkbox';
+  lT.appendChild(cT); lT.appendChild(document.createTextNode('Evento profissional: enviar também para o email do trabalho'));
+  wT.appendChild(lT);
+  var dT = el('div', 'evj-dica'); wT.appendChild(dT);
+  sO.appendChild(wT);
+  var trab = e.trabalho === true || e.trabalho === false ? e.trabalho : null;
+  function acertarT(){
+    cT.checked = trab === null ? EVJ_AREAS_T.indexOf(Number(sC.value)) >= 0 : trab;
+    dT.textContent = '';
+    if (!cT.checked || !EVJ_CONTAS) return;
+    if (!cG.checked){ dT.textContent = 'O convite sai do calendário Google: marca também a opção de cima.'; return; }
+    var hoje = iso(new Date()), ult = (cDia.checked || variosDias()) && iAte.value ? iAte.value : iD.value;
+    if (ult && ult < hoje && !cRep.checked){ dT.textContent = 'Já passou: não se enviam convites.'; return; }
+    var vai = [], sem = [];
+    evjPessoas().forEach(function(p){
+      if (!quem[p.id]) return;
+      var k = EVJ_CONTAS[p.id];
+      if (k && k.escrever && k.email_trabalho) vai.push(k.email_trabalho);
+      else if (k && k.escrever) sem.push(p.name);
+    });
+    dT.textContent = vai.length ? 'O convite segue para ' + vai.join(', ') + '.'
+      : sem.length ? 'Falta o email do trabalho na ficha de ' + sem.join(', ') + '.'
+      : 'Escolhe quem vai para o convite seguir.';
+  }
+  function acertarGT(){ acertarG(); acertarT(); }
+  pes.addEventListener('click', function(){ setTimeout(acertarGT, 0); });
+  cG.addEventListener('change', acertarGT);
+  cT.addEventListener('change', function(){ trab = cT.checked; if (trab && !cG.checked) cG.checked = true; acertarGT(); });
+  [sC, iD, iAte, cDia, cRep].forEach(function(x){ x.addEventListener('change', acertarT); });
+  evjLerContas(acertarGT);
+  acertarGT();
   c.appendChild(sO);
 
   /* ---- lembrete e notas ---- */
@@ -740,6 +774,7 @@ function evJanela(ev, opts){
       nao_util: cNU.checked,
       financas: cFin.checked,
       no_google: cG.checked,
+      trabalho: trab,
       detail: iN.value.trim() || null
     };
     bOk.disabled = true;

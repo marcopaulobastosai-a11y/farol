@@ -1637,7 +1637,7 @@ function fiEditar(p, aoGravar) {
 /* ---- os campos de dados na janela ---- */
 function fiValoresDe(p) {
   var v = {
-    birth_on: p.birth_on, phone: p.phone, email: p.email, address: p.address,
+    birth_on: p.birth_on, phone: p.phone, email: p.email, email_trabalho: p.email_trabalho, address: p.address,
     nif: p.nif, sns: p.sns, id_doc_tipo: p.id_doc_tipo, id_doc_numero: p.id_doc_numero,
     id_doc_validade: p.id_doc_validade, emerg_nome: p.emerg_nome, emerg_tel: p.emerg_tel,
     conta_email: p.conta_email, responsavel_id: p.responsavel_id
@@ -1711,6 +1711,8 @@ function fiCamposDados(box, p, kind, v) {
     var ct = painel('Contactos');
     fiPar(ct, peCampo('Telemóvel', fiInput('fiDTel', 'tel', v.phone, '9xx xxx xxx')),
               peCampo('Email', fiInput('fiDEmail', 'email', v.email)));
+    ct.appendChild(peCampo('Email do trabalho', fiInput('fiDEmailT', 'email', v.email_trabalho)));
+    ct.appendChild(el('p', 'fi-dica', 'Os eventos profissionais da Agenda seguem para aqui como convite.'));
     ct.appendChild(peCampo('Morada', fiInput('fiDMorada', 'text', v.address)));
     ct.appendChild(el('p', 'fi-dica', 'Só se não viver na casa.'));
 
@@ -1758,7 +1760,7 @@ function fiCamposDados(box, p, kind, v) {
 function fiLerDados() {
   var v = {};
   var ler = function (id) { var x = $(id); return x ? x.value.trim() : undefined; };
-  var mapa = { birth_on: 'fiDNasc', phone: 'fiDTel', email: 'fiDEmail', address: 'fiDMorada',
+  var mapa = { birth_on: 'fiDNasc', phone: 'fiDTel', email: 'fiDEmail', email_trabalho: 'fiDEmailT', address: 'fiDMorada',
     nif: 'fiDNif', sns: 'fiDSns', id_doc_tipo: 'fiDDocTipo', id_doc_numero: 'fiDDocNum',
     id_doc_validade: 'fiDDocVal', emerg_nome: 'fiDEmNome', emerg_tel: 'fiDEmTel',
     conta_email: 'fiDConta', responsavel_id: 'fiDResp' };
@@ -1804,7 +1806,7 @@ function fiGravar(p, botao, aoGravar) {
      ficar guardado escondido um NIF do Brownie ou uma escola de um adulto. */
   var lidos = fiLerDados();
   var humano = FI_HUMANO[corpo.kind];
-  ['birth_on', 'phone', 'email', 'address', 'nif', 'sns', 'id_doc_tipo', 'id_doc_numero',
+  ['birth_on', 'phone', 'email', 'email_trabalho', 'address', 'nif', 'sns', 'id_doc_tipo', 'id_doc_numero',
    'id_doc_validade', 'emerg_nome', 'emerg_tel', 'conta_email', 'responsavel_id'].forEach(function (k) {
     corpo[k] = (k === 'birth_on' || humano || k === 'responsavel_id') && lidos[k] ? lidos[k] : null;
   });
