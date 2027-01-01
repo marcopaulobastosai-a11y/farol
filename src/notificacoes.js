@@ -14,6 +14,11 @@
  *                atraso, eventos de hoje e documentos a caducar em 7 dias.
  *   revisao    - ao domingo as 18h, se a semana ainda nao foi fechada
  *                (so para o administrador).
+ *   hoje       - as tarefas do dia, sem ser preciso por-lhes um lembrete
+ *                (1 jan 2027): cada tarefa com hora avisa a essa hora; as
+ *                9h sai a lista do que ha para fazer hoje; as 18h, o que
+ *                ainda ficou por fechar. Vale no telemovel e no computador
+ *                (no computador o aviso fica no ecra ate ser visto).
  *
  * Cada aviso so sai uma vez (push_enviados). As chaves VAPID vivem nas
  * variaveis do Railway (VAPID_PUBLIC, VAPID_PRIVATE): o repositorio e
@@ -32,7 +37,7 @@ const SUJ = process.env.VAPID_SUBJECT || 'https://farol-casa.up.railway.app';
 const ligado = () => Boolean(PUB && PRIV);
 if (ligado()) webpush.setVapidDetails(SUJ, PUB, PRIV);
 
-const PREFS = { lembretes: true, manha: true, revisao: true };
+const PREFS = { lembretes: true, manha: true, revisao: true, hoje: true };
 
 async function preparar() {
   await query(`CREATE TABLE IF NOT EXISTS push_subs (
@@ -68,8 +73,9 @@ const prefsDe = (s) => Object.assign({}, PREFS, s.prefs || {});
 /* ---------------- enviar ---------------- */
 async function enviar(sub, msg) {
   try {
+    const { ttl, ...corpo } = msg;
     await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-      JSON.stringify(msg), { TTL: 6 * 3600, urgency: msg.urgente ? 'high' : 'normal' });
+      JSON.stringify(corpo), { TTL: ttl || 6 * 3600, urgency: msg.urgente ? 'high' : 'normal' });
     await query('UPDATE push_subs SET ultimo_ok = now(), falhas = 0 WHERE id = $1', [sub.id]);
     return true;
   } catch (e) {
@@ -115,7 +121,7 @@ async function lembretes(subs, agora) {
   const ts = await all(
     `SELECT id, title, tipo, owner_id, to_char(due_on,'YYYY-MM-DD') AS dia, to_char(due_time,'HH24:MI') AS hora, reminders
        FROM tasks
-      WHERE origin = 'real' AND aprovado AND NOT done AND status = 'aberta' AND due_on IS NOT NULL
+      WHERE origin = 'real' AND aprovado AND NOT done AND status IN ('aberta','em_curso') AND due_on IS NOT NULL
         AND jsonb_array_length(COALESCE(reminders,'[]'::jsonb)) > 0
         AND due_on BETWEEN CURRENT_DATE - 1 AND CURRENT_DATE + 31`);
   ts.forEach((t) => {
@@ -152,6 +158,60 @@ async function lembretes(subs, agora) {
   }
 }
 
+/* As tarefas de hoje (1 jan 2027). O Marco: «no dia e hora tem de saltar um
+   aviso, senao esqueco-me e nao fecho as tarefas». Nao depende de a tarefa
+   ter lembrete: basta ter o dia de hoje. Contam as abertas e as em execucao;
+   as que estao a espera de outra pessoa e as notas ficam de fora. */
+const nomeDe = (t) => (t.tipo === 'pagamento' ? 'Pagamento: ' : '') + t.title;
+function rol(ts) {
+  const n = ts.slice(0, 4).map((t) => (t.hora ? t.hora + ' ' : '') + t.title);
+  return n.join(' · ') + (ts.length > 4 ? ' · e mais ' + (ts.length - 4) : '');
+}
+async function tarefasDeHoje(subs, agora) {
+  const quem = subs.filter((s) => prefsDe(s).hoje);
+  if (!quem.length) return;
+  const ts = await all(
+    `SELECT id, title, tipo, owner_id, to_char(due_time,'HH24:MI') AS hora, reminders
+       FROM tasks
+      WHERE origin = 'real' AND aprovado AND NOT done AND status IN ('aberta','em_curso')
+        AND tipo <> 'nota' AND parent_id IS NULL AND due_on = $1::date
+      ORDER BY due_time NULLS LAST, id`, [agora.dia]);
+  if (!ts.length) return;
+  const eDe = (s, t) => !t.owner_id || !s.pessoa_id || t.owner_id === s.pessoa_id;
+  const ag = agora.dia + ' ' + agora.hm;
+  const limite = maisMinutos(agora.dia, agora.hm, -120);
+
+  /* 1. A hora de cada tarefa. Se ja tem um lembrete «na hora», e esse que sai. */
+  for (const t of ts.filter((x) => x.hora)) {
+    const quando = agora.dia + ' ' + t.hora;
+    if (!(quando <= ag && quando > limite)) continue;
+    if ((t.reminders || []).some((r) => Number(r.min) === 0)) continue;
+    for (const s of quem.filter((x) => eDe(x, t))) {
+      if (await umaVez('hora:' + t.id + ':' + agora.dia + ':' + t.hora + ':s' + s.id)) {
+        await enviar(s, { title: nomeDe(t), body: 'Agora · ' + t.hora + ' · toca para abrir e fechar a tarefa',
+          url: '/?tarefa=' + t.id, tag: 'tarefa-' + t.id, urgente: true, fica: true });
+      }
+    }
+  }
+  /* 2. As 9h, a lista do dia. 3. As 18h, o que ficou por fechar. O aviso
+        espera pelo aparelho ate ao fim da janela (computador desligado). */
+  const lista = agora.hm >= '09:00' && agora.hm < '12:00';
+  const fecho = agora.hm >= '18:00' && agora.hm < '21:00';
+  if (!lista && !fecho) return;
+  for (const s of quem) {
+    const meus = ts.filter((t) => eDe(s, t));
+    if (!meus.length) continue;
+    if (!(await umaVez((lista ? 'hoje:' : 'fecho:') + agora.dia + ':s' + s.id))) continue;
+    const um = meus.length === 1;
+    await enviar(s, {
+      title: lista ? (um ? 'Hoje tens 1 tarefa para fazer' : 'Hoje tens ' + meus.length + ' tarefas para fazer')
+                   : (um ? 'Ainda tens 1 tarefa de hoje por fechar' : 'Ainda tens ' + meus.length + ' tarefas de hoje por fechar'),
+      body: rol(meus),
+      url: um ? '/?tarefa=' + meus[0].id : '/?ver=hoje',
+      tag: lista ? 'hoje' : 'fecho', urgente: true, fica: true, ttl: lista ? 9 * 3600 : 5 * 3600 });
+  }
+}
+
 async function resumoDaManha(subs, agora) {
   if (agora.hm < '08:30' || agora.hm > '10:00') return;
   for (const s of subs.filter((x) => prefsDe(x).manha)) {
@@ -162,7 +222,7 @@ async function resumoDaManha(subs, agora) {
               count(*) FILTER (WHERE due_on = CURRENT_DATE AND tipo = 'pagamento')::int AS pagar,
               count(*) FILTER (WHERE due_on < CURRENT_DATE)::int AS atraso
          FROM tasks
-        WHERE origin = 'real' AND aprovado AND NOT done AND status = 'aberta' AND tipo <> 'nota' AND parent_id IS NULL` + meu);
+        WHERE origin = 'real' AND aprovado AND NOT done AND status IN ('aberta','em_curso') AND tipo <> 'nota' AND parent_id IS NULL` + meu);
     const [e] = await all("SELECT count(*)::int AS n FROM events WHERE origin = 'real' AND day = CURRENT_DATE AND NOT ocupado");
     const [d] = await all(
       `SELECT count(*)::int AS n FROM documents
@@ -224,6 +284,7 @@ async function ronda() {
     if (subs.length) {
       const agora = lisboa();
       await lembretes(subs, agora);
+      await tarefasDeHoje(subs, agora);
       await resumoDaManha(subs, agora);
       await revisaoDeDomingo(subs, agora);
       await emergenciaValidades(subs, agora);
@@ -304,9 +365,12 @@ function instalar(app) {
 function arrancar() {
   preparar().then(() => {
     console.log('[farol] notificacoes:', ligado() ? 'ligadas' : 'desligadas (faltam VAPID_PUBLIC/VAPID_PRIVATE)');
+    all("SELECT count(*)::int AS n, string_agg(DISTINCT COALESCE(NULLIF(aparelho,''),'?'), ', ') AS quais FROM push_subs")
+      .then((r) => console.log('[farol] notificacoes: ' + r[0].n + ' aparelho(s) subscrito(s)' + (r[0].quais ? ' — ' + r[0].quais : '')))
+      .catch(() => {});
     setInterval(ronda, 60 * 1000);
     setTimeout(ronda, 15 * 1000);
   }).catch((e) => console.error('[farol] notificacoes (tabelas):', e.message));
 }
 
-module.exports = { instalar, arrancar, ronda };
+module.exports = { instalar, arrancar, ronda, tarefasDeHoje, lisboa };

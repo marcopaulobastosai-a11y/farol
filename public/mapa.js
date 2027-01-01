@@ -242,8 +242,11 @@ function mpLigar(){
 
 
 /* Notificacoes deste aparelho (telemovel.js + src/notificacoes.js). */
-var MP_AVISOS = [['lembretes', 'Lembretes de tarefas e eventos'], ['manha', 'Resumo do dia, às 8h30'], ['revisao', 'Revisão da semana, ao domingo às 18h']];
-function mpNotificacoes(){
+var MP_AVISOS = [['hoje', 'Tarefas de hoje: à hora de cada uma, a lista às 9h e o que falta fechar às 18h'], ['lembretes', 'Lembretes de tarefas e eventos'], ['manha', 'Resumo do dia, às 8h30'], ['revisao', 'Revisão da semana, ao domingo às 18h']];
+function mpNotificacoes(refaz){
+  /* No computador (avisos-pc.js) a caixa vive num painel proprio e rele-se a si. */
+  refaz = refaz || mpRender;
+  var pc = typeof tmMovel === 'function' && !tmMovel();
   var cx = el('div', 'mp-def');
   cx.appendChild(el('span', null, 'Notificações'));
   var info = el('small', 'mp-info', 'A ver…');
@@ -266,7 +269,8 @@ function mpNotificacoes(){
       return;
     }
     if (st.permissao === 'denied'){
-      info.textContent = 'As notificações do Farol estão bloqueadas. Liga-as em Definições do telemóvel › Notificações › Farol.';
+      info.textContent = pc ? 'As notificações do Farol estão bloqueadas neste browser. Liga-as no cadeado ao lado do endereço › Notificações › Permitir.'
+        : 'As notificações do Farol estão bloqueadas. Liga-as em Definições do telemóvel › Notificações › Farol.';
       return;
     }
     if (!st.subscrito){
@@ -281,7 +285,7 @@ function mpNotificacoes(){
       var ok = el('button', 'btn primary', 'Ligar as notificações'); ok.type = 'button';
       ok.addEventListener('click', function(){
         erro.hidden = true; ok.disabled = true; ok.textContent = 'A ligar…';
-        tmPushLigar(prefs).then(function(){ if (typeof toast === 'function') toast('Notificações ligadas neste aparelho.'); mpRender(); })
+        tmPushLigar(prefs).then(function(){ if (typeof toast === 'function') toast('Notificações ligadas neste aparelho.'); refaz(); })
           .catch(function(e){ ok.disabled = false; ok.textContent = 'Ligar as notificações'; falha(e); });
       });
       corpo.appendChild(ok);
@@ -300,7 +304,7 @@ function mpNotificacoes(){
     var te = el('button', 'btn', 'Enviar uma de teste'); te.type = 'button';
     te.addEventListener('click', function(){ te.disabled = true; tmPushTeste(st.endpoint).then(function(){ te.disabled = false; if (typeof toast === 'function') toast('Enviada. Deve chegar daqui a uns segundos.'); }).catch(function(e){ te.disabled = false; falha(e); }); });
     var de = el('button', 'btn', 'Desligar'); de.type = 'button';
-    de.addEventListener('click', function(){ tmPushDesligar().then(function(){ mpRender(); }).catch(falha); });
+    de.addEventListener('click', function(){ tmPushDesligar().then(function(){ refaz(); }).catch(falha); });
     acoes.appendChild(te); acoes.appendChild(de);
     corpo.appendChild(acoes);
   });

@@ -384,7 +384,7 @@ window.tmPushLigar = function(prefs){
         return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: tmB64Url(c.chave) });
       });
     }).then(function(sub){
-      var aparelho = (tmIOS() ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Browser') + (tmInstalada() ? ' · app' : '');
+      var aparelho = (tmIOS() ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : tmMovel() ? 'Browser' : 'Computador') + (tmInstalada() ? ' · app' : '');
       return tmPushJson('/api/push/subscrever', { sub: sub.toJSON(), prefs: prefs || {}, aparelho: aparelho });
     });
   });

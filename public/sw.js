@@ -11,6 +11,8 @@ self.addEventListener('push', function(e){
     tag: d.tag || undefined,
     icon: '/icone-180.png',
     badge: '/icone-180.png',
+    /* «fica»: no computador o aviso nao desaparece sozinho (tarefas de hoje). */
+    requireInteraction: !!d.fica,
     data: { url: d.url || '/' }
   }));
 });
