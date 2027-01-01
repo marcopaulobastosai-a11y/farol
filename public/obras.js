@@ -17,7 +17,13 @@
 var OB = { id: null, det: null };
 
 var OB_ESTADOS = [['por_comprar', 'Por comprar'], ['por_orcamentar', 'Por orçamentar'],
-  ['encomendado', 'Encomendado'], ['comprado', 'Comprado'], ['na_obra', 'Na obra']];
+  ['encomendado', 'Encomendado'], ['comprado', 'Comprado'], ['na_obra', 'Na obra'],
+  ['por_trazer', 'Por trazer'], ['trazido', 'Trazido'],
+  ['por_fazer', 'Por fazer'], ['por_confirmar', 'Por confirmar'], ['feito', 'Feito']];
+var OB_PRONTO = ['comprado', 'na_obra', 'trazido', 'feito'];
+var OB_PRIO = [['essencial', 'Essencial'], ['importante', 'Importante'], ['pode_esperar', 'Pode esperar']];
+/* O que se esta a ver na lista de material: fica enquanto a pagina estiver aberta. */
+var OB_VER = { id: null, lista: '', divisao: '', prio: '', falta: true, txt: '', abertas: {} };
 
 var OB_CSS = [
   "#view-projetos .ob-fase{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:2px 0 12px;font-size:.8125rem;color:var(--muted)}",
@@ -48,6 +54,30 @@ var OB_CSS = [
   "#view-projetos .ob-quem{cursor:pointer;border-bottom:1px dotted var(--faint)}",
   "#view-projetos .ob-exp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}",
   "#view-projetos .ob-exp select{font:inherit;font-size:.75rem;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:6px 8px;max-width:170px}",
+  "#view-projetos .ob-listas{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}",
+  "#view-projetos .ob-listas button{font:inherit;font-size:.8125rem;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:6px 12px;cursor:pointer}",
+  "#view-projetos .ob-listas button.is-active{background:var(--ink);border-color:var(--ink);color:var(--surface)}",
+  "#view-projetos .ob-filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px;font-size:.8125rem;color:var(--muted)}",
+  "#view-projetos .ob-filtros input[type=search],#view-projetos .ob-filtros select{font:inherit;font-size:.8125rem;color:var(--ink);background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:6px 9px;min-width:0;max-width:190px}",
+  "#view-projetos .ob-filtros label{display:flex;align-items:center;gap:6px;cursor:pointer}",
+  "#view-projetos .ob-art{border-top:1px solid var(--line-soft);padding:7px 0}",
+  "#view-projetos .ob-art-l{display:grid;grid-template-columns:22px minmax(0,1fr) auto auto 26px;gap:8px;align-items:center}",
+  "#view-projetos .ob-art-l input[type=checkbox]{width:17px;height:17px;margin:0;cursor:pointer}",
+  "#view-projetos .ob-art-n{font:inherit;font-size:.875rem;color:var(--ink);background:none;border:0;padding:3px 0;text-align:left;cursor:pointer;overflow-wrap:anywhere}",
+  "#view-projetos .ob-art.pronto .ob-art-n{color:var(--muted);text-decoration:line-through}",
+  "#view-projetos .ob-art-s{font-size:.75rem;color:var(--muted);line-height:1.45;margin:1px 34px 2px 30px;overflow-wrap:anywhere}",
+  "#view-projetos .ob-prio{font-size:.6875rem;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--muted);white-space:nowrap}",
+  "#view-projetos .ob-prio.essencial{color:var(--bad);border-color:currentColor}",
+  "#view-projetos .ob-prio.importante{color:var(--ink);border-color:currentColor}",
+  "#view-projetos .ob-est{font-size:.75rem;color:var(--muted);white-space:nowrap}",
+  "#view-projetos .ob-x{border:0;background:none;color:var(--faint);cursor:pointer;font-size:1rem;line-height:1;padding:4px}",
+  "#view-projetos .ob-det{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:8px 10px;margin:8px 0 8px 30px;padding:10px;background:var(--surface-2);border-radius:10px}",
+  "#view-projetos .ob-det label{display:flex;flex-direction:column;gap:3px;font-size:.6875rem;color:var(--muted);min-width:0}",
+  "#view-projetos .ob-det label.todo{grid-column:1/-1}",
+  "#view-projetos .ob-det input,#view-projetos .ob-det select,#view-projetos .ob-det textarea{font:inherit;font-size:.8125rem;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:6px 8px;width:100%;min-width:0;box-sizing:border-box}",
+  "#view-projetos .ob-det textarea{min-height:76px;resize:vertical}",
+  "#view-projetos .ob-acoes{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}",
+  "@media (max-width:700px){#view-projetos .ob-art-l{grid-template-columns:22px minmax(0,1fr) auto 26px}#view-projetos .ob-est{display:none}#view-projetos .ob-det{margin-left:0}}",
   "@media (max-width:700px){#view-projetos .ob-lin.mat,#view-projetos .ob-lin.con{grid-template-columns:1fr 1fr}}"
 ].join('\n');
 
@@ -191,6 +221,7 @@ function obAba(box){
   obEstilo();
   if (!obPronto()){ box.appendChild(el('p', 'vazio', 'A ler…')); return true; }
   if (PJ.aba === 'fotos'){ obAbaFotos(box); return true; }
+  if (PJ.aba === 'material' && !pjEhPrograma(PJ.det.projeto)){ obAbaMaterial(box); return true; }
   if (PJ.aba === 'material') obAbaLista(box, 'materiais', 'mat',
     [['nome', 'Material'], ['quantidade', 'Quantidade'], ['quem', 'Quem indica'], ['estado', 'Estado']],
     'Sem material nesta obra.', '+ Material (Enter para acrescentar)');
@@ -313,6 +344,269 @@ function obAbaLista(box, qual, classe, colunas, vazio, dica){
       .catch(function(){ toast('Não deu para acrescentar.'); });
   });
   box.appendChild(add);
+}
+
+/* ---- a lista de material: as obras, as compras e a mudanca ----
+ *
+ * Cada linha pertence a uma lista («Comprar», «Trazer de…», «Carpinteiro»), a
+ * uma divisao e tem uma prioridade. O visto marca-a como tratada, com o estado
+ * que essa lista pede: o que se compra fica comprado, o que se traz, trazido. */
+function obPar(x){
+  var l = String(x.lista || '').toLowerCase();
+  if (/^trazer/.test(l) || x.estado === 'por_trazer' || x.estado === 'trazido') return ['por_trazer', 'trazido'];
+  if (/carpint|fazer/.test(l) || x.estado === 'por_fazer' || x.estado === 'feito') return ['por_fazer', 'feito'];
+  return ['por_comprar', 'comprado'];
+}
+function obRotulo(lista, v){
+  return (lista.filter(function(e){ return e[0] === v; })[0] || [])[1] || '';
+}
+function obUnicos(linhas, chave){
+  var v = [];
+  linhas.forEach(function(x){ if (x[chave] && v.indexOf(x[chave]) < 0) v.push(x[chave]); });
+  return v;
+}
+
+function obAbaMaterial(box){
+  var pr = PJ.det.projeto, todas = OB.det.materiais;
+  if (OB_VER.id !== pr.id) OB_VER = { id: pr.id, lista: '', divisao: '', prio: '', falta: true, txt: '', abertas: {} };
+  var V = OB_VER;
+  var listas = obUnicos(todas, 'lista');
+  /* Uma lista ou divisao que ja nao existe (a ultima linha saiu) nao pode
+     ficar a esconder o resto. */
+  if (V.lista && listas.indexOf(V.lista) < 0) V.lista = '';
+  if (V.divisao && obUnicos(todas, 'divisao').indexOf(V.divisao) < 0) V.divisao = '';
+  function falta(x){ return OB_PRONTO.indexOf(x.estado) < 0; }
+
+  var corpo = el('div');
+  function pintar(){
+    clear(corpo);
+    var t = V.txt.trim().toLowerCase();
+    var vistas = todas.filter(function(x){
+      return (!V.lista || x.lista === V.lista) && (!V.divisao || x.divisao === V.divisao)
+        && (!V.prio || x.prioridade === V.prio) && (!V.falta || falta(x))
+        && (!t || [x.nome, x.notas, x.divisao, x.categoria, x.quem].join(' ').toLowerCase().indexOf(t) >= 0);
+    });
+    if (!vistas.length){
+      corpo.appendChild(el('p', 'vazio', todas.length ? 'Nada a mostrar com estes filtros.' : 'Sem material nesta obra.'));
+      return;
+    }
+    var divs = [];
+    vistas.forEach(function(x){ var d = x.divisao || ''; if (divs.indexOf(d) < 0) divs.push(d); });
+    divs.forEach(function(d){
+      var suas = vistas.filter(function(x){ return (x.divisao || '') === d; });
+      if (d || divs.length > 1) corpo.appendChild(el('div', 'ob-grupo', (d || 'Sem divisão') + ' · ' + suas.length));
+      suas.forEach(function(x){ corpo.appendChild(obArtigo(x, pintar, listas.length > 1 && !V.lista)); });
+    });
+    var total = 0, sem = 0;
+    vistas.forEach(function(x){
+      if (x.preco === null || x.preco === undefined || x.preco === ''){ sem += 1; return; }
+      var q = parseFloat(String(x.quantidade || '1').replace(',', '.'));
+      total += Number(x.preco) * (q > 0 ? q : 1);
+    });
+    if (total) corpo.appendChild(el('p', 'vazio', 'Total do que está à vista: '
+      + total.toLocaleString('pt-PT', { style: 'currency', currency: 'EUR' })
+      + (sem ? ' · ' + sem + ' sem preço' : '')));
+  }
+
+  if (listas.length){
+    var chips = el('div', 'ob-listas');
+    [''].concat(listas).forEach(function(l){
+      var n = todas.filter(function(x){ return (!l || x.lista === l) && falta(x); }).length;
+      var b = el('button', V.lista === l ? 'is-active' : '', (l || 'Tudo') + ' · ' + n);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', V.lista === l ? 'true' : 'false');
+      b.title = n + ' por tratar';
+      b.addEventListener('click', function(){ V.lista = l; pjRenderPagina(); });
+      chips.appendChild(b);
+    });
+    box.appendChild(chips);
+  }
+  if (todas.length){
+    var f = el('div', 'ob-filtros');
+    var p = el('input');
+    p.type = 'search';
+    p.placeholder = 'Procurar';
+    p.value = V.txt;
+    p.setAttribute('aria-label', 'Procurar na lista');
+    p.addEventListener('input', function(){ V.txt = p.value; pintar(); });
+    f.appendChild(p);
+    var escolha = function(rotulo, pares, chave){
+      if (!pares.length) return;
+      var s = el('select');
+      s.setAttribute('aria-label', rotulo);
+      [['', rotulo + ': todas']].concat(pares).forEach(function(e){
+        var o = el('option', null, e[1]);
+        o.value = e[0];
+        if (e[0] === V[chave]) o.selected = true;
+        s.appendChild(o);
+      });
+      s.addEventListener('change', function(){ V[chave] = s.value; pintar(); });
+      f.appendChild(s);
+    };
+    escolha('Divisão', obUnicos(todas, 'divisao').map(function(d){ return [d, d]; }), 'divisao');
+    escolha('Prioridade', OB_PRIO.filter(function(e){
+      return todas.some(function(x){ return x.prioridade === e[0]; }); }), 'prio');
+    var l = el('label');
+    var c = el('input');
+    c.type = 'checkbox';
+    c.checked = V.falta;
+    c.addEventListener('change', function(){ V.falta = c.checked; pintar(); });
+    l.appendChild(c);
+    l.appendChild(document.createTextNode('Só o que falta'));
+    f.appendChild(l);
+    box.appendChild(f);
+  }
+  box.appendChild(corpo);
+  pintar();
+
+  var add = el('input', 'pj-add');
+  add.type = 'text';
+  add.placeholder = '+ Artigo' + (V.lista ? ' em «' + V.lista + '»' : '') + ' (Enter para acrescentar)';
+  add.setAttribute('aria-label', 'Acrescentar artigo');
+  add.addEventListener('keydown', function(e){
+    if (e.key !== 'Enter') return;
+    var nome = add.value.trim();
+    if (!nome) return;
+    add.value = '';
+    var x = { nome: nome, lista: V.lista, divisao: V.divisao, prioridade: V.prio };
+    x.estado = obPar(x)[0];
+    obPedir('/api/obras/' + pr.id + '/materiais', 'POST', x)
+      .then(function(r){ V.abertas[r.id] = true; return obRecarregar(); })
+      .catch(function(){ toast('Não deu para acrescentar.'); });
+  });
+  box.appendChild(add);
+
+  var ac = el('div', 'ob-acoes');
+  if (todas.length){
+    var pdf = el('button', 'btn small', V.lista ? 'PDF de «' + V.lista + '»' : 'PDF da lista');
+    pdf.type = 'button';
+    pdf.addEventListener('click', function(){
+      toast('A preparar o ficheiro…');
+      window.location.href = '/api/obras/' + pr.id + '/lista.pdf?lista=' + encodeURIComponent(V.lista)
+        + (V.falta ? '&falta=1' : '');
+    });
+    ac.appendChild(pdf);
+  }
+  var imp = el('button', 'btn small', 'Importar lista');
+  imp.type = 'button';
+  imp.title = 'Acrescentar artigos de um ficheiro .json';
+  var fic = el('input');
+  fic.type = 'file';
+  fic.accept = '.json,application/json';
+  fic.hidden = true;
+  imp.addEventListener('click', function(){ fic.value = ''; fic.click(); });
+  fic.addEventListener('change', function(){
+    var file = fic.files && fic.files[0];
+    if (!file) return;
+    file.text().then(function(txt){
+      var d;
+      try { d = JSON.parse(txt); } catch (e) { throw new Error('O ficheiro não é um JSON válido.'); }
+      return obPedir('/api/obras/' + pr.id + '/materiais/importar', 'POST', { materiais: Array.isArray(d) ? d : d.materiais });
+    }).then(function(r){
+      toast(r.novas + (r.novas === 1 ? ' artigo novo' : ' artigos novos')
+        + (r.repetidas ? ', ' + r.repetidas + ' já cá estavam.' : '.'));
+      return obRecarregar();
+    }).catch(function(e){ toast((e && e.message) || 'Não deu para importar.'); });
+  });
+  ac.appendChild(imp);
+  ac.appendChild(fic);
+  box.appendChild(ac);
+}
+
+function obArtigo(x, pintar, comLista){
+  var V = OB_VER;
+  var pronto = OB_PRONTO.indexOf(x.estado) >= 0;
+  var art = el('div', 'ob-art' + (pronto ? ' pronto' : ''));
+  /* Grava um campo e, se correr mal, volta a mostrar o que la estava. */
+  function gravar(chave, valor){
+    var corpo = {}, antes = x[chave];
+    corpo[chave] = valor;
+    x[chave] = valor;
+    return obPedir('/api/obras/materiais/' + x.id, 'PATCH', corpo).catch(function(){
+      x[chave] = antes;
+      toast('Não deu para gravar.');
+      pintar();
+    });
+  }
+  var l = el('div', 'ob-art-l');
+  var v = el('input');
+  v.type = 'checkbox';
+  v.checked = pronto;
+  v.setAttribute('aria-label', 'Tratado: ' + x.nome);
+  v.addEventListener('change', function(){
+    gravar('estado', obPar(x)[v.checked ? 1 : 0]).then(pjRenderPagina);
+  });
+  l.appendChild(v);
+  var q = String(x.quantidade || '');
+  var n = el('button', 'ob-art-n', x.nome + (q && q !== '1' ? ' (' + q + ')' : ''));
+  n.type = 'button';
+  n.setAttribute('aria-expanded', V.abertas[x.id] ? 'true' : 'false');
+  n.addEventListener('click', function(){ V.abertas[x.id] = !V.abertas[x.id]; pintar(); });
+  l.appendChild(n);
+  l.appendChild(el('span', 'ob-est', obRotulo(OB_ESTADOS, x.estado)));
+  l.appendChild(x.prioridade ? el('span', 'ob-prio ' + x.prioridade, obRotulo(OB_PRIO, x.prioridade)) : el('span'));
+  var tirar = el('button', 'ob-x', '×');
+  tirar.type = 'button';
+  tirar.title = 'Tirar';
+  tirar.setAttribute('aria-label', 'Tirar ' + x.nome);
+  tirar.addEventListener('click', function(){
+    if (!window.confirm('Tirar «' + x.nome + '»?')) return;
+    obPedir('/api/obras/materiais/' + x.id, 'DELETE').then(obRecarregar)
+      .catch(function(){ toast('Não deu para tirar.'); });
+  });
+  l.appendChild(tirar);
+  art.appendChild(l);
+  if (!V.abertas[x.id]){
+    var sub = [comLista ? x.lista : '', x.medidas, x.quem, x.notas].filter(Boolean).join(' · ');
+    if (sub) art.appendChild(el('div', 'ob-art-s', sub));
+    return art;
+  }
+  var det = el('div', 'ob-det');
+  function campo(rotulo, chave, pares, todo){
+    var lb = el('label', todo ? 'todo' : '', rotulo);
+    var i;
+    if (pares && chave !== 'lista' && chave !== 'divisao' && chave !== 'categoria'){
+      i = el('select');
+      pares.forEach(function(e){
+        var o = el('option', null, e[1]);
+        o.value = e[0];
+        if (e[0] === (x[chave] || '')) o.selected = true;
+        i.appendChild(o);
+      });
+    } else {
+      i = el(chave === 'notas' ? 'textarea' : 'input');
+      i.value = x[chave] === null || x[chave] === undefined ? ''
+        : chave === 'preco' ? String(x[chave]).replace('.', ',') : x[chave];
+      /* As listas, as divisoes e as categorias que ja existem aparecem como sugestao. */
+      if (pares){
+        var dl = el('datalist');
+        dl.id = 'obdl-' + chave + '-' + x.id;
+        pares.forEach(function(p){ var o = el('option'); o.value = p; dl.appendChild(o); });
+        lb.appendChild(dl);
+        i.setAttribute('list', dl.id);
+      }
+    }
+    i.addEventListener('change', function(){
+      if (chave === 'nome' && !i.value.trim()){ i.value = x.nome; return; }
+      gravar(chave, i.value.trim()).then(chave === 'notas' ? null : obRecarregar);
+    });
+    lb.appendChild(i);
+    det.appendChild(lb);
+  }
+  var t = OB.det.materiais;
+  campo('Artigo', 'nome', null, true);
+  campo('Lista', 'lista', obUnicos(t, 'lista'));
+  campo('Divisão', 'divisao', obUnicos(t, 'divisao'));
+  campo('Prioridade', 'prioridade', [['', '—']].concat(OB_PRIO));
+  campo('Estado', 'estado', OB_ESTADOS);
+  campo('Quantidade', 'quantidade');
+  campo('Preço por unidade (€)', 'preco');
+  campo('Categoria', 'categoria', obUnicos(t, 'categoria'));
+  campo('Medidas', 'medidas');
+  campo('Quem indica', 'quem');
+  campo('Notas', 'notas', null, true);
+  art.appendChild(det);
+  return art;
 }
 
 /* ---- importar um programa de obras de um ficheiro ---- */
